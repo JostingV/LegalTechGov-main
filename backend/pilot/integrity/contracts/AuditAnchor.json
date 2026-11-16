@@ -1,0 +1,220 @@
+{
+  "contractName": "AuditAnchor",
+  "compiler": "0.8.24+commit.e11b9ed9.Linux.g++",
+  "evmVersion": "paris",
+  "abi": [
+    {
+      "inputs": [],
+      "stateMutability": "nonpayable",
+      "type": "constructor"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "batchId",
+          "type": "bytes32"
+        }
+      ],
+      "name": "AlreadyAnchored",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "EmptyRoot",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "NotOwner",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "NotWriter",
+      "type": "error"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "bytes32",
+          "name": "batchId",
+          "type": "bytes32"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "root",
+          "type": "bytes32"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint64",
+          "name": "recordCount",
+          "type": "uint64"
+        },
+        {
+          "indexed": false,
+          "internalType": "address",
+          "name": "submitter",
+          "type": "address"
+        }
+      ],
+      "name": "RootAnchored",
+      "type": "event"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "writer",
+          "type": "address"
+        },
+        {
+          "indexed": false,
+          "internalType": "bool",
+          "name": "allowed",
+          "type": "bool"
+        }
+      ],
+      "name": "WriterChanged",
+      "type": "event"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "batchId",
+          "type": "bytes32"
+        }
+      ],
+      "name": "getRoot",
+      "outputs": [
+        {
+          "internalType": "bytes32",
+          "name": "root",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint64",
+          "name": "recordCount",
+          "type": "uint64"
+        },
+        {
+          "internalType": "uint64",
+          "name": "anchoredAt",
+          "type": "uint64"
+        },
+        {
+          "internalType": "address",
+          "name": "submitter",
+          "type": "address"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "owner",
+      "outputs": [
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "batchId",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "root",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "uint64",
+          "name": "recordCount",
+          "type": "uint64"
+        }
+      ],
+      "name": "registerRoot",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "writer",
+          "type": "address"
+        },
+        {
+          "internalType": "bool",
+          "name": "allowed",
+          "type": "bool"
+        }
+      ],
+      "name": "setWriter",
+      "outputs": [],
+      "stateMutability": "nonpayable",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "bytes32",
+          "name": "batchId",
+          "type": "bytes32"
+        },
+        {
+          "internalType": "bytes32",
+          "name": "root",
+          "type": "bytes32"
+        }
+      ],
+      "name": "verifyRoot",
+      "outputs": [
+        {
+          "internalType": "bool",
+          "name": "",
+          "type": "bool"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        }
+      ],
+      "name": "writers",
+      "outputs": [
+        {
+          "internalType": "bool",
+          "name": "",
+          "type": "bool"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    }
+  ],
+  "bytecode": "0x60a060405234801561001057600080fd5b5033608081905260008181526020818152604091829020805460ff1916600190811790915591519182527f4759a00269085626e6e1450d837be4ca396feb3a3bd6ecdd95089b76c2acddc1910160405180910390a26080516105576100876000396000818161016b01526101d301526105576000f3fe608060405234801561001057600080fd5b50600436106100625760003560e01c80631f91b39f14610067578063265f12091461007c57806384f942211461008f5780638a5a66c0146101435780638da5cb5b146101665780638e7e80a2146101a5575b600080fd5b61007a610075366004610449565b6101c8565b005b61007a61008a366004610485565b61026e565b61010061009d3660046104cb565b600090815260016020818152604092839020835160808101855281548082529382015467ffffffffffffffff808216948301859052600160401b909104169481018590526002909101546001600160a01b03166060909101819052919390929190565b60405161013a949392919093845267ffffffffffffffff9283166020850152911660408301526001600160a01b0316606082015260800190565b60405180910390f35b6101566101513660046104e4565b6103e8565b604051901515815260200161013a565b61018d7f000000000000000000000000000000000000000000000000000000000000000081565b6040516001600160a01b03909116815260200161013a565b6101566101b3366004610506565b60006020819052908152604090205460ff1681565b336001600160a01b037f00000000000000000000000000000000000000000000000000000000000000001614610211576040516330cd747160e01b815260040160405180910390fd5b6001600160a01b03821660008181526020818152604091829020805460ff191685151590811790915591519182527f4759a00269085626e6e1450d837be4ca396feb3a3bd6ecdd95089b76c2acddc1910160405180910390a25050565b3360009081526020819052604090205460ff1661029e57604051630751a1cd60e41b815260040160405180910390fd5b816102bc576040516329e7276760e11b815260040160405180910390fd5b60008381526001602081905260409091200154600160401b900467ffffffffffffffff1615610305576040516330d2381360e01b81526004810184905260240160405180910390fd5b6040805160808101825283815267ffffffffffffffff838116602080840182815242841685870190815233606080880182815260008d81526001808852908b902099518a559451948901805494518916600160401b026fffffffffffffffffffffffffffffffff199095169590981694909417929092179095559051600290950180546001600160a01b039096166001600160a01b0319909616959095179094558451878152908101919091529283015284917f220ec6aee85dda3a778a479ed7aae3e282451061ce9067c7629b678231d366f7910160405180910390a2505050565b600082815260016020819052604082200154600160401b900467ffffffffffffffff1615801590610426575060008381526001602052604090205482145b9392505050565b80356001600160a01b038116811461044457600080fd5b919050565b6000806040838503121561045c57600080fd5b6104658361042d565b91506020830135801515811461047a57600080fd5b809150509250929050565b60008060006060848603121561049a57600080fd5b8335925060208401359150604084013567ffffffffffffffff811681146104c057600080fd5b809150509250925092565b6000602082840312156104dd57600080fd5b5035919050565b600080604083850312156104f757600080fd5b50508035926020909101359150565b60006020828403121561051857600080fd5b6104268261042d56fea2646970667358221220d286e6ae9e05d5a3e4cbc1ff157c0bdcdc96a73a335b84ee081da722fccb057464736f6c63430008180033"
+}

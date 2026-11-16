@@ -1,0 +1,215 @@
+{
+  "realm": "legaltechgov",
+  "displayName": "LegalTechGov — Piloto Módulo 06",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": false,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "passwordPolicy": "length(12) and notUsername",
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "defaultSignatureAlgorithm": "RS256",
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "es",
+    "en"
+  ],
+  "defaultLocale": "es",
+  "roles": {
+    "realm": [
+      {
+        "name": "judicial-user",
+        "description": "Operador judicial: consulta y evalúa causas asignadas"
+      },
+      {
+        "name": "reviewer",
+        "description": "Revisor: confirma, corrige o rechaza hallazgos (revisión humana)"
+      },
+      {
+        "name": "researcher",
+        "description": "Investigador: evalúa causas asignadas con fines de validación"
+      },
+      {
+        "name": "knowledge-approver",
+        "description": "Aprueba versiones de reglas y feriados del conocimiento COGEP"
+      },
+      {
+        "name": "opendata-reviewer",
+        "description": "Aprueba la publicación de datasets abiertos"
+      },
+      {
+        "name": "security-auditor",
+        "description": "Consulta auditoría de accesos y verifica integridad"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "legaltech-portal",
+      "name": "Portal LegalTechGov (BFF)",
+      "description": "Cliente confidencial del BFF: Authorization Code + PKCE S256.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${LTG_PORTAL_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8082/auth/callback",
+        "http://127.0.0.1:8082/auth/callback",
+        "http://localhost:8083/auth/callback",
+        "http://127.0.0.1:8083/auth/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:8082",
+        "http://127.0.0.1:8082",
+        "http://localhost:8083",
+        "http://127.0.0.1:8083"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8082/*##http://127.0.0.1:8082/*##http://localhost:8083/*##http://127.0.0.1:8083/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience-legaltech-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "legaltech-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "legaltech-tests",
+      "name": "Pruebas automatizadas (solo entorno local)",
+      "description": "Direct access grant para pruebas de seguridad y rendimiento. Deshabilitar fuera del entorno local.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${LTG_TESTS_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "audience-legaltech-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "legaltech-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "juez.demo",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Juez",
+      "lastName": "Demo",
+      "email": "juez.demo@legaltechgov.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Ltg-wEuSXvuWcfLcja",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "judicial-user"
+      ]
+    },
+    {
+      "username": "revisor.demo",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Revisor",
+      "lastName": "Demo",
+      "email": "revisor.demo@legaltechgov.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Ltg-61AgRr2Diht0Q4",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "reviewer"
+      ]
+    },
+    {
+      "username": "investigador.demo",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Investigador",
+      "lastName": "Demo",
+      "email": "investigador.demo@legaltechgov.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Ltg-9F778ioq1joFK5",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "researcher"
+      ]
+    },
+    {
+      "username": "aprobador.opendata",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Aprobador",
+      "lastName": "OpenData",
+      "email": "aprobador.opendata@legaltechgov.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Ltg-czm6FeoLFSmIU2",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "opendata-reviewer",
+        "knowledge-approver"
+      ]
+    },
+    {
+      "username": "auditor.demo",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Auditor",
+      "lastName": "Seguridad",
+      "email": "auditor.demo@legaltechgov.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Ltg-ExyX58Ysc9gEG6",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "security-auditor"
+      ]
+    }
+  ]
+}

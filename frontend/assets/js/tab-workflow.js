@@ -4,7 +4,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 const WF_PALETTE = ['#00e5ff','#a855f7','#10e98c','#ffc947','#ff4d6d','#6366f1','#2dd4bf','#f472b6'];
-let wfState = { scale:1, tx:0, ty:0, data:null, drag:null, salud:null, ledger:null,
+let wfState = { scale:1, tx:0, ty:0, data:null, drag:null, salud:null,
                 show:{ lanes:true, labels:true, notes:true },
                 highlight:null,     // Set of node ids traversed by the selected causa
                 causa:null };       // { juicio, label, seqByNode, actsByNode, totalPasos }
@@ -207,12 +207,12 @@ function renderWorkflow(wf){
   // legend
   const leg=document.getElementById('wf-legend');
   if(leg){
-    let h = '<span style="display:inline-flex;align-items:center;gap:.35rem"><svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="none" stroke="#10e98c" stroke-width="2"/></svg>Evento inicio</span>'
-          + '<span style="display:inline-flex;align-items:center;gap:.35rem"><svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="none" stroke="#ff4d6d" stroke-width="3"/></svg>Evento fin</span>'
-          + '<span style="display:inline-flex;align-items:center;gap:.35rem"><span style="color:var(--gold)">⏱</span>días estimados</span>';
-    (wf.stages||[]).forEach((g,i)=>{
+    let h = '<span><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#10e98c" stroke-width="2"/></svg>Evento inicio</span>'
+          + '<span><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="#ff4d6d" stroke-width="3"/></svg>Evento fin</span>'
+          + '<span><span style="color:var(--gold)">⏱</span>Días estimados</span>';
+    (wf.stages||[]).forEach(g=>{
       const c=stageColor[g.id];
-      h+=`<span style="display:inline-flex;align-items:center;gap:.35rem"><span style="width:11px;height:11px;border-radius:3px;background:${c}"></span>${wfEsc(g.numero||'')} ${wfEsc((g.label||'').replace(/^[\d.]+\s*/,''))}</span>`;
+      h+=`<span><span class="wf-legend__swatch" style="background:${c}"></span>${wfEsc(g.numero||'')} ${wfEsc((g.label||'').replace(/^[\d.]+\s*/,''))}</span>`;
     });
     leg.innerHTML=h;
   }
@@ -348,12 +348,12 @@ function wfBindNodeTips(){
       tip.style.left=Math.min(r.width-290, ev.clientX-r.left+14)+'px';
       tip.style.top=(ev.clientY-r.top+14)+'px';
       const st=(wfState.data.stages||[]).find(s=>s.id===n.stage);
-      let html=`<div style="font-weight:600;color:var(--cyan);margin-bottom:.25rem">${wfEsc(n.label)}</div>`+
-        `<div style="color:var(--t2)">${n.kind==='event'?'Evento':'Actividad'}${st?' · '+wfEsc(st.label):''}</div>`;
+      let html=`<div class="wf-tip__title">${wfEsc(n.label)}</div>`+
+        `<div>${n.kind==='event'?'Evento':'Actividad'}${st?' · '+wfEsc(st.label):''}</div>`;
       if(hasActs){
         const ps=acts[id];
-        html+=`<div style="margin-top:.35rem;color:#000;background:#ffe04d;border-radius:4px;padding:.15rem .4rem;display:inline-block;font-weight:700">Recorrido: paso ${ps.map(p=>p.seq).join(', ')}</div>`+
-              `<div style="color:var(--cyan);margin-top:.3rem">▸ Clic para ver detalle</div>`;
+        html+=`<span class="wf-tip__step">Recorrido: paso ${ps.map(p=>p.seq).join(', ')}</span>`+
+              `<div style="color:var(--cyan);margin-top:6px">▸ Clic para ver el detalle</div>`;
       }
       tip.innerHTML=html;
     });
@@ -392,47 +392,38 @@ function wfOpenActivity(nodeId){
   if(dictas.length){
     dictHtml = dictas.map(r=>{
       const c=SALUD_COL[r.estado]||'#64748b';
-      return `<div style="margin-bottom:.8rem;padding:.6rem .75rem;border:1px solid ${c};border-radius:8px;background:${c}11">
-        <div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.3rem">
-          <span class="salud-dot" style="background:${c};box-shadow:0 0 8px ${c}"></span>
-          <b style="color:${c};font-size:.7rem">⚖ DICTAMEN IA — ${wfEsc(r.estado)}</b>
-          <span style="color:var(--t3);font-size:.6rem">${wfEsc(r.articulo)} COGEP${r.dias!=null?` · ${r.dias}/${r.termino_dias} días hábiles`:''}</span>
-        </div>
-        <div style="font-size:.64rem;color:var(--t1);line-height:1.55">${wfEsc(r.dictamen||'')}</div>
+      return `<div class="wf-callout" style="--accent:${c}">
+        <div class="wf-result__head"><span class="wf-chip" style="color:${c}"><span class="wf-dot"></span>${wfEsc(r.estado)}</span>
+          <span>⚖ Dictamen del razonador</span>
+          <span class="wf-muted">${wfEsc(r.articulo)} COGEP${r.dias!=null?` · ${r.dias}/${r.termino_dias} días hábiles`:''}</span></div>
+        <div>${wfEsc(r.dictamen||'')}</div>
       </div>`;
     }).join('');
   } else if(wfState.salud){
-    dictHtml = `<div style="margin-bottom:.8rem;padding:.5rem .7rem;border:1px dashed var(--bdr);border-radius:8px;font-size:.62rem;color:var(--t3)">
-      ⚖ El razonador COGEP no tiene un término legal parametrizado para esta actividad (informativa).</div>`;
+    dictHtml = `<p class="wf-muted">⚖ El razonador COGEP no tiene un término legal parametrizado para esta actividad (informativa).</p>`;
   }
   body.innerHTML = ps.map((p,i)=>{
     const rows=FIELDS.filter(([k])=>p[k]!=null && p[k]!=='').map(([k,lbl])=>
-      `<div style="display:flex;gap:.6rem;padding:.18rem 0;border-bottom:1px solid var(--bdr)">
-         <div style="min-width:170px;color:var(--t2);font-size:.62rem">${wfEsc(lbl)}</div>
-         <div style="color:var(--t1);font-size:.66rem;font-family:var(--font-mono);word-break:break-all">${wfEsc(p[k])}</div>
-       </div>`).join('');
+      `<dt>${wfEsc(lbl)}</dt><dd title="${wfEsc(p[k])}">${wfEsc(p[k])}</dd>`).join('');
     const uid = `${p.seq}-${i}`;
-    // Análisis IA de una actuación (mismo flujo que la parte inferior)
     const analisis = `
-      <div style="margin-top:.8rem;padding:.7rem .75rem;border:1px solid var(--bdr2);border-radius:8px;background:var(--card-bg)">
-        <div style="font-size:.62rem;color:var(--t2);margin-bottom:.45rem;text-transform:uppercase;letter-spacing:.08em">⚖ Análisis IA de una actuación — suba el documento del juzgador (PDF/TXT)</div>
-        <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
+      <div class="wf-card">
+        <h3 class="wf-subtitle" style="margin:0">⚖ Análisis IA de esta actuación</h3>
+        <p class="wf-muted">Suba el documento del juzgador (PDF o TXT).</p>
+        <div class="wf-analysis__controls" style="grid-template-columns:minmax(0,1fr) auto">
           <input type="file" id="wf-mod-file-${uid}" accept=".pdf,.txt">
           <button class="vis-ctrl-btn" onclick="wfModalAnalizar('${uid}')">⚖ Analizar con IA COGEP</button>
-          <span id="wf-mod-status-${uid}" style="font-size:.62rem;color:var(--t3)"></span>
         </div>
-        <div id="wf-mod-result-${uid}" style="display:none;margin-top:.6rem;font-size:.68rem;line-height:1.55;padding:.6rem .8rem;border-radius:8px;border:1px solid var(--bdr)"></div>
-        <div id="wf-mod-hallazgos-${uid}" style="display:none;margin-top:.6rem;flex-direction:column;gap:.45rem"></div>
+        <div id="wf-mod-status-${uid}" class="wf-status" aria-live="polite"></div>
+        <div id="wf-mod-result-${uid}" class="wf-result wf-callout"></div>
+        <div id="wf-mod-hallazgos-${uid}" class="wf-findings"></div>
       </div>`;
-    return `<div style="margin-bottom:1.3rem">
-        <div style="display:inline-flex;align-items:center;gap:.5rem;margin-bottom:.4rem">
-          <span style="background:#000;color:#fff;font-weight:700;border-radius:12px;padding:.12rem .6rem;font-family:var(--font-mono);font-size:.66rem">Paso ${p.seq}</span>
-          <span style="color:var(--cyan);font-weight:600;font-size:.7rem">${wfEsc(p.NombreProvidencia||'')}</span>
-        </div>
-        ${rows}
+    return `<section style="display:flex;flex-direction:column;gap:14px">
+        <div class="wf-step-tag"><b>Paso ${p.seq}</b>${wfEsc(p.NombreProvidencia||'')}</div>
+        <dl class="wf-kv wf-kv--wrap">${rows}</dl>
         ${dictHtml}
         ${analisis}
-      </div>`;
+      </section>`;
   }).join('');
   modal.style.display='flex';
 }
@@ -468,7 +459,7 @@ function wfCloseActivity(){ const m=document.getElementById('wf-modal'); if(m) m
 function wfPopulateCausas(list){
   const sel=document.getElementById('wf-causa'); if(!sel) return;
   const files=(list&&list.files)||[];
-  sel.innerHTML='<option value="">— Resaltar recorrido de una causa —</option>'+
+  sel.innerHTML='<option value="">— Seleccione una causa asignada —</option>'+
     files.map(f=>`<option value="${f.file}">${wfEsc(f.label||f.file)}</option>`).join('');
 }
 
@@ -482,15 +473,14 @@ function wfRerenderKeepView(){
 async function wfLoadCausa(file){
   const info=document.getElementById('wf-causa-info');
   if(!file){
-    wfState.highlight=null; wfState.causa=null; wfState.salud=null; wfState.ledger=null;
-    const sp=document.getElementById('wf-salud-panel'); if(sp) sp.style.display='none';
-    const ts=document.getElementById('wf-tech-strip'); if(ts) ts.style.display='none';
+    wfState.highlight=null; wfState.causa=null; wfState.salud=null;
+    ['wf-salud-panel','wf-tech-strip','pilot-panel'].forEach(id=>{ const e=document.getElementById(id); if(e) e.style.display='none'; });
     if(info) info.textContent=''; wfRerenderKeepView(); return;
   }
   try{
     const r=await fetch('/api/expediente?file='+encodeURIComponent(file)+'&_='+Date.now());
     const d=await r.json();
-    if(d.error){ if(info) info.textContent='Error: '+d.error; return; }
+    if(d.error){ if(info) info.textContent='No se pudo cargar la causa ('+d.error+').'; return; }
     const pasos=d.pasos||[];
     const ids=new Set((wfState.data&&wfState.data.nodes||[]).map(n=>n.id));
     const seqByNode={}, actsByNode={}, pasosSeq=[];
@@ -503,34 +493,31 @@ async function wfLoadCausa(file){
     });
     wfState.highlight=new Set(Object.keys(seqByNode));
     wfState.causa={ juicio:d.juicio, file, label:d.label||'', seqByNode, actsByNode, pasosSeq, totalPasos:pasos.length };
-    if(info) info.textContent = `● ${d.label||('Causa '+(d.juicio||''))} — ${wfState.highlight.size} actividades en el flujo · ${pasos.length} pasos (clic en un nodo para detalle)`;
+    if(info) info.textContent = `● ${d.label||('Causa '+(d.juicio||''))} — ${wfState.highlight.size} actividades en el flujo · ${pasos.length} pasos · clic en un nodo resaltado para ver el detalle`;
     if(typeof wfChat!=='undefined' && wfChat.open) wfChatSync();
 
-    // ── XAI + Ledger + Open Data + Zero Trust (en paralelo) ──
-    wfState.salud=null; wfState.ledger=null;
+    // ── Razonador + Open Data + identidad (en paralelo) ──
+    wfState.salud=null;
     try{
-      const [rj, rl, ro, ri, rz] = await Promise.all([
+      const [rj, ro, rz] = await Promise.all([
         fetch('/api/cogep/juicio?file='+encodeURIComponent(file)+'&_='+Date.now()),
-        fetch('/api/ledger?file='+encodeURIComponent(file)+'&_='+Date.now()),
         fetch('/api/opendata?file='+encodeURIComponent(file)+'&_='+Date.now()),
-        fetch('/api/integration/status?_='+Date.now()),
         fetch('/api/security/context?_='+Date.now()),
       ]);
-      const j=await rj.json(), l=await rl.json(), o=await ro.json(), i=await ri.json(), z=await rz.json();
+      const j=await rj.json(), o=await ro.json(), z=await rz.json();
       if(!j.error) wfState.salud=j;
-      if(!l.error) wfState.ledger=l;
       renderSaludPanel(j.error?null:j);
-      renderTechStrip(j.error?null:j, l.error?null:l, o.error?null:o, file, i, z);
+      renderTechStrip(j.error?null:j, o.error?null:o, file, z);
     }catch(e){ console.warn('razonador COGEP no disponible', e); }
 
     wfRerenderKeepView();
-  }catch(e){ console.error('wfLoadCausa', e); if(info) info.textContent='Error cargando causa'; }
+    if(typeof window.pilotOnCase==='function') window.pilotOnCase(file);
+  }catch(e){ console.error('wfLoadCausa', e); if(info) info.textContent='Error cargando la causa.'; }
 }
 
 // ════════════════════════════════════════════════════════════════════
-//  SALUD DEL JUICIO + MATERIALIZACIÓN AI/BLOCKCHAIN/OPEN DATA (Tab 06)
+//  SALUD DEL JUICIO + TECNOLOGÍAS INTEGRADAS (módulo 06)
 // ════════════════════════════════════════════════════════════════════
-
 
 function renderSaludPanel(j){
   const panel=document.getElementById('wf-salud-panel');
@@ -538,12 +525,11 @@ function renderSaludPanel(j){
   if(!j){ panel.style.display='none'; return; }
   panel.style.display='block';
   wfPopulateActos();
-  const badge=document.getElementById('wf-salud-badge');
   const s=j.salud;
   const col = s==null ? '#64748b' : s>=90?'#10e98c': s>=60?'#ffc947':'#ff4d6d';
-  if(badge){ badge.textContent = s==null?'SIN DATOS':('SALUD '+s+'/100'); badge.style.color=col; }
+  const badge=document.getElementById('wf-salud-badge');
+  if(badge){ badge.textContent = s==null?'Sin datos':('Salud '+s+'/100'); badge.style.color=col; }
 
-  // anillo
   const ring=document.getElementById('wf-salud-ring');
   if(ring){
     const pct=(s==null?0:s)/100, R=52, C=2*Math.PI*R;
@@ -553,114 +539,84 @@ function renderSaludPanel(j){
               stroke-dasharray="${(C*pct).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 65 65)">
         <animate attributeName="stroke-dasharray" from="0 ${C.toFixed(1)}" to="${(C*pct).toFixed(1)} ${C.toFixed(1)}" dur="0.9s" fill="freeze"/>
       </circle>
-      <text x="65" y="60" text-anchor="middle" font-family="'Plus Jakarta Sans',sans-serif" font-size="26" font-weight="700" fill="${col}">${s==null?'—':s}</text>
-      <text x="65" y="80" text-anchor="middle" font-size="10" fill="#888">de 100</text>`;
+      <text x="65" y="63" text-anchor="middle" font-family="'Plus Jakarta Sans',sans-serif" font-size="28" font-weight="700" fill="${col}">${s==null?'—':s}</text>
+      <text x="65" y="84" text-anchor="middle" font-size="12" fill="currentColor" opacity=".7">de 100</text>`;
   }
   const proc=document.getElementById('wf-salud-proc');
-  if(proc) proc.textContent = (j.procedimiento? j.procedimiento.nombre+' · '+j.procedimiento.articulos : '');
+  if(proc) proc.textContent = j.procedimiento ? `${j.procedimiento.nombre} · ${j.procedimiento.articulos}` : '';
   const res=document.getElementById('wf-salud-resumen');
-  if(res) res.innerHTML = `<b style="color:${col}">⚖ ${wfEsc(j.resumen||'')}</b><br>
-    <span style="color:var(--t3);font-size:.6rem">${wfEsc(j.motor||'')} · Art. 73 COGEP: términos en días hábiles (no excluye feriados — limitación declarada)</span>`;
-
+  if(res){
+    res.style.setProperty('--accent', col);
+    res.innerHTML = `<b style="color:${col}">⚖ ${wfEsc(j.resumen||'')}</b>
+      <small>${wfEsc(j.motor||'')} · Art. 73 COGEP: términos en días hábiles, descontando feriados y suspensiones registrados.</small>`;
+  }
   const wrap=document.getElementById('wf-salud-reglas');
   if(wrap){
     wrap.innerHTML=(j.resultados||[]).map((r,i)=>{
       const c=SALUD_COL[r.estado]||'#64748b';
-      const dias = r.dias==null?'—':`${r.dias}/${r.termino_dias} días`;
-      return `<div class="salud-chip" onclick="const d=document.getElementById('salud-dict-${i}');d.style.display=d.style.display==='none'?'block':'none'">
-        <span class="salud-dot" style="background:${c};box-shadow:0 0 8px ${c}"></span>
-        <span style="font-size:.66rem;color:var(--t1);flex:1"><b>${wfEsc(r.nombre)}</b> <span style="color:var(--t3)">(${wfEsc(r.articulo)})</span></span>
-        <span style="font-family:var(--font-mono);font-size:.62rem;color:${c};font-weight:700">${r.estado}${r.exceso?` +${r.exceso}d`:''} · ${dias}</span>
-      </div>
-      <div id="salud-dict-${i}" style="display:none;font-size:.63rem;color:var(--t2);line-height:1.55;padding:.45rem .7rem .45rem 1.5rem;border-left:2px solid ${c}">${wfEsc(r.dictamen||'')}</div>`;
+      const dias = r.dias==null?'':` · ${r.dias}/${r.termino_dias} días`;
+      return `<button type="button" class="wf-rule" style="color:${c}" aria-expanded="false" aria-controls="salud-dict-${i}"
+                onclick="const d=document.getElementById('salud-dict-${i}');const o=d.classList.toggle('is-open');this.setAttribute('aria-expanded',o)">
+        <span class="wf-dot"></span>
+        <span class="wf-rule__name">${wfEsc(r.nombre)} <small>(${wfEsc(r.articulo)})</small></span>
+        <span class="wf-chip">${wfEsc(r.estado)}${r.exceso?` +${r.exceso}d`:''}${dias}</span>
+      </button>
+      <div id="salud-dict-${i}" class="wf-rule__detail" style="border-color:${c}">${wfEsc(r.dictamen||'')}</div>`;
     }).join('');
   }
 }
 
-function renderTechStrip(j, l, o, file, integration, security){
+function renderTechStrip(j, o, file, security){
   const strip=document.getElementById('wf-tech-strip');
   if(!strip) return;
   strip.style.display='grid';
-  // AI
+  strip.dataset.file=file||'';
+
+  // IA explicable
   const ai=document.getElementById('wf-tech-ai');
   if(ai){
     const n=(j&&j.resultados||[]).filter(r=>r.estado!=='NO_EVALUABLE').length;
-    ai.innerHTML = j? `El razonador simbólico mapeó las providencias del expediente a la <b>ontología COGEP</b> y evaluó <b>${n} término(s) legal(es)</b>:
-      <span style="color:#10e98c">${j.cumple} cumple(n)</span> · <span style="color:#ffc947">${j.alertas} alerta(s)</span> · <span style="color:#ff4d6d">${j.incumplimientos} incumplimiento(s)</span>.
-      <br><br>Cada dictamen cita el artículo aplicable (razonamiento explicable, sin caja negra). Ver detalle en el panel Salud del Juicio ↑`
-      : 'Razonador no disponible para esta causa.';
+    ai.innerHTML = j ? `
+      <p>El razonador simbólico mapeó las actuaciones a la ontología COGEP y evaluó <b>${n}</b> término(s) legal(es).</p>
+      <div class="wf-mini-stats">
+        <div><b class="wf-ok">${wfEsc(j.cumple)}</b><span>Cumplen</span></div>
+        <div><b class="wf-warn">${wfEsc(j.alertas)}</b><span>Alertas</span></div>
+        <div><b class="wf-bad">${wfEsc(j.incumplimientos)}</b><span>Incumplen</span></div>
+      </div>
+      <p class="wf-muted">Cada dictamen cita su artículo: razonamiento explicable, sin caja negra.</p>`
+      : '<p>Razonador no disponible para esta causa.</p>';
   }
-  // Blockchain
+
+  // Blockchain: se completa con la evidencia real del panel de evaluación integrada
   const bc=document.getElementById('wf-tech-bc');
-  if(bc && l){
-    const blocks=(l.bloques||[]);
-    bc.innerHTML = `<div style="margin-bottom:.4rem">Cada actuación es un bloque: <code style="font-size:.55rem">hash = SHA-256(idx | fecha | data | hash_prev)</code> — alterar una rompe todas las siguientes.</div>
-      <div id="wf-bc-chain" style="display:flex;flex-wrap:wrap;gap:3px;align-items:center">`+
-      blocks.map((b,i)=>`<span class="bc-block" data-i="${i}" title="${wfEsc(b.actividad)} · ${wfEsc(b.fecha)}"
-        style="font-family:var(--font-mono);font-size:.52rem;padding:.18rem .3rem;border-radius:4px;border:1px solid #10e98c66;color:#10e98c;background:#10e98c11">${b.block_hash.slice(0,6)}</span>${i<blocks.length-1?'<span style="color:#475569">─</span>':''}`).join('')+
-      `</div><div style="margin-top:.4rem;color:var(--t3)">chain: <code style="font-size:.55rem">${(l.root||'').slice(0,18)}…</code> · merkle: <code style="font-size:.55rem">${(l.merkle_root||'').slice(0,18)}…</code> · ${l.longitud} bloques<br>
-      anclaje: <b style="color:#ffc947">${wfEsc(l.anchor_status||'LOCAL_NOT_ANCHORED')}</b></div>`;
-  } else if(bc){ bc.textContent='Ledger no disponible.'; }
+  if(bc) bc.innerHTML = `<p>Las evaluaciones y revisiones se agrupan en lotes Merkle y su raíz se ancla en la red permisionada <b>Hyperledger Besu</b>.</p>
+    <p class="wf-muted" id="wf-tech-bc-state">Evalúe la causa para generar y anclar su evidencia.</p>
+    <div class="wf-buttons"><button class="vis-ctrl-btn" onclick="const p=document.getElementById('pilot-panel'); if(p) p.scrollIntoView({behavior:'smooth'})">↑ Ver evidencia y verificar</button></div>`;
+
   // Open Data
   const od=document.getElementById('wf-tech-od');
   if(od){
-    od.innerHTML = o? `Vista <b>pseudonimizada y minimizada</b> en JSON-LD/DCAT. Excluye número real de causa, partes, login del juzgador, identificador de judicatura y contenido documental. Su publicación permanece sujeta a autorización institucional.` : 'No disponible.';
+    od.innerHTML = o
+      ? '<p>Vista <b>pseudonimizada y minimizada</b>: sin número real de causa, partes, funcionarios ni documentos. Su publicación requiere aprobación.</p>'
+      : '<p>No disponible.</p>';
     const pre=document.getElementById('wf-od-preview');
-    if(pre && o) pre.textContent=JSON.stringify({'@id':o['@id'],'@type':o['@type'],'dct:title':o['dct:title'],'estadoProcesal':o['estadoProcesal'],'actuaciones':`[${(o.actuaciones||[]).length} schema:Action]`},null,1);
+    if(pre) pre.textContent = o ? JSON.stringify({'@id':o['@id'],'@type':o['@type'],'estadoProcesal':o['estadoProcesal'],'actuaciones':`${(o.actuaciones||[]).length} schema:Action`},null,2) : '';
   }
-  // Zero Trust
-  const zt=document.getElementById('wf-tech-zt');
-  const ztb=document.getElementById('wf-zt-badge');
-  const ztc=document.getElementById('wf-zt-context');
-  const zs=(security&&security.zero_trust)||(integration&&integration.capabilities&&integration.capabilities.zero_trust)||{};
+
+  // Zero Trust: identidad verificada por Keycloak
+  const zs=(security&&security.zero_trust)||{};
   const zi=(security&&security.identity)||{};
-  const mode=(zs.mode||'unknown').toUpperCase();
-  if(ztb){ ztb.textContent=mode; ztb.style.color=mode==='ENFORCE'?'#10e98c':mode==='AUDIT'?'#ffc947':'#ff4d6d'; }
-  if(zt){
-    zt.innerHTML=`Modo <b>${wfEsc(mode)}</b>: firma y expiración JWT, scopes, autorización por causa, denegación por defecto en enforce y bitácora hash-encadenada.<br>
-      Adaptador objetivo: <b>${wfEsc(zs.target_adapter||'Keycloak OIDC/JWKS + mTLS')}</b>.`;
-  }
+  const mode=(zs.mode||'—').toUpperCase();
+  const ztb=document.getElementById('wf-zt-badge');
+  if(ztb){ ztb.textContent=mode; ztb.style.color=mode==='ENFORCE'?'var(--ok)':'var(--warn)'; }
+  const zt=document.getElementById('wf-tech-zt');
+  if(zt) zt.innerHTML = '<p>Cada solicitud se verifica (firma RS256, emisor, audiencia y expiración) y se autoriza por <b>rol</b> y por <b>causa asignada</b>.</p>';
+  const ztc=document.getElementById('wf-zt-context');
   if(ztc){
-    ztc.textContent=`identidad=${zi.subject||'anonymous'} · autenticado=${!!zi.authenticated} · scopes=${(zi.scopes||[]).join(',')||'ninguno'} · correlation=${(security&&security.correlation_id)||'—'}`;
+    const rows=[['Usuario', zi.subject||'anónimo'], ['Roles', (zi.roles||[]).join(', ')||'—'],
+                ['Identidad', zs.identity_provider||'Keycloak OIDC'], ['Correlación', (security&&security.correlation_id)||'—']];
+    ztc.innerHTML = rows.map(([k,v])=>`<dt>${wfEsc(k)}</dt><dd title="${wfEsc(v)}">${wfEsc(v)}</dd>`).join('');
   }
-  strip.dataset.file=file||'';
-}
-
-async function sha256hex(s){
-  const b=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
-  return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
-}
-
-async function bcVerify(){
-  const st=document.getElementById('wf-bc-status'); const l=wfState.ledger;
-  if(!l){ if(st) st.textContent='Cargue una causa primero.'; return; }
-  let prev='0'.repeat(64), ok=true;
-  for(const [i,b] of (l.bloques||[]).entries()){
-    const h=await sha256hex(`${b.idx}|${b.fecha}|${b.data_hash}|${prev}`);
-    const el=document.querySelector(`.bc-block[data-i="${i}"]`);
-    const good=(h===b.block_hash && b.prev_hash===prev);
-    if(el){ el.style.borderColor=good?'#10e98c':'#ff4d6d'; el.style.color=good?'#10e98c':'#ff4d6d'; el.style.background=good?'#10e98c11':'#ff4d6d22'; }
-    if(!good) ok=false;
-    prev=b.block_hash;
-  }
-  if(st) st.innerHTML = ok? '<span style="color:#10e98c">✔ Cadena íntegra: ningún registro del expediente fue alterado (verificación SHA-256 en el navegador).</span>'
-                          : '<span style="color:#ff4d6d">✘ Integridad rota: existen bloques alterados.</span>';
-}
-
-async function bcTamper(){
-  const st=document.getElementById('wf-bc-status'); const l=wfState.ledger;
-  if(!l || !(l.bloques||[]).length){ if(st) st.textContent='Cargue una causa primero.'; return; }
-  const k=Math.floor(l.bloques.length/2);
-  l.bloques[k].data_hash = 'f'.repeat(8)+l.bloques[k].data_hash.slice(8);   // simula edición maliciosa de la actuación k
-  let prev='0'.repeat(64);
-  for(const [i,b] of l.bloques.entries()){
-    const h=await sha256hex(`${b.idx}|${b.fecha}|${b.data_hash}|${prev}`);
-    const el=document.querySelector(`.bc-block[data-i="${i}"]`);
-    const good=(h===b.block_hash && b.prev_hash===prev);
-    if(el){ el.style.borderColor=good?'#10e98c':'#ff4d6d'; el.style.color=good?'#10e98c':'#ff4d6d'; el.style.background=good?'#10e98c11':'#ff4d6d22'; }
-    prev=b.block_hash;
-  }
-  if(st) st.innerHTML=`<span style="color:#ff4d6d">⚠ Se simuló la alteración de la actuación #${k+1}: la cadena se rompe desde ese bloque — el expediente ya no es confiable. (Recargue la causa para restaurar.)</span>`;
 }
 
 function odOpen(fmt){
@@ -711,38 +667,38 @@ async function wfAnalizarActuacion(){
 // Render compartido del resultado de /api/cogep/analisis (banner + hallazgos)
 function wfRenderAnalisis(j, res, box){
   if(!res) return;
-  if(j.error){ res.style.display='block'; res.style.borderColor='#ff4d6d'; res.innerHTML=`<span style="color:#ff4d6d">${wfEsc(j.error)}</span>`; if(box){box.style.display='none';box.innerHTML='';} return; }
-  const col = j.errores>0 ? '#ff4d6d' : (j.advertencias>0 ? '#ffc947' : '#10e98c');
-  res.style.display='block'; res.style.borderColor=col;
+  res.style.display='block';
+  if(j.error){
+    res.style.setProperty('--accent', 'var(--bad)');
+    res.innerHTML=`<span class="wf-bad">${wfEsc(j.error)}</span>`;
+    if(box){ box.style.display='none'; box.innerHTML=''; }
+    return;
+  }
+  const col = j.errores>0 ? 'var(--bad)' : (j.advertencias>0 ? 'var(--warn)' : 'var(--ok)');
+  res.style.setProperty('--accent', col);
   res.innerHTML=`
-    <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:.35rem">
-      <span class="salud-dot" style="background:${col};box-shadow:0 0 8px ${col}"></span>
-      <b style="color:${col};font-size:.74rem">CONFORMIDAD ${j.conformidad}%</b>
-      <span style="color:#ff4d6d;font-weight:700">${j.errores} error(es)</span>
-      <span style="color:#ffc947;font-weight:700">${j.advertencias} advertencia(s)</span>
-      <span style="color:#10e98c;font-weight:700">${j.cumplidos} cumplido(s)</span>
-      <span style="color:var(--t3)">· ${wfEsc(j.acto?j.acto.nombre:'')} (${wfEsc(j.acto?j.acto.articulo:'')})</span>
+    <div class="wf-result__head">
+      <span class="wf-chip" style="color:${col}"><span class="wf-dot"></span>Conformidad ${wfEsc(j.conformidad)}%</span>
+      <span class="wf-bad">${wfEsc(j.errores)} error(es)</span>
+      <span class="wf-warn">${wfEsc(j.advertencias)} advertencia(s)</span>
+      <span class="wf-ok">${wfEsc(j.cumplidos)} cumplido(s)</span>
+      <span class="wf-muted">${wfEsc(j.acto?j.acto.nombre:'')} ${j.acto&&j.acto.articulo?'('+wfEsc(j.acto.articulo)+')':''}</span>
     </div>
-    <div style="color:var(--t1)">${wfEsc(j.dictamen||'')}</div>
-    <div style="margin-top:.35rem;color:var(--t3);font-size:.58rem">
-      ${j.juez?`Juzgador: <b style="color:var(--t2)">${wfEsc(j.juez)}</b> · `:''}
-      ${j.causa_documento?`Causa en el documento: ${wfEsc(j.causa_documento)} · `:''}
-      Fechas: ${(j.fechas||[]).join(' · ')||'—'} · ${wfEsc(j.motor||'')}
-    </div>`;
+    <div>${wfEsc(j.dictamen||'')}</div>
+    <small>${j.causa_documento?`Causa en el documento: ${wfEsc(j.causa_documento)} · `:''}Fechas: ${wfEsc((j.fechas||[]).join(' · ')||'—')} · ${wfEsc(j.motor||'')}</small>`;
   if(!box) return;
   const ICO={ERROR:'✖',ADVERTENCIA:'⚠',CUMPLE:'✔'};
   box.style.display='flex';
   box.innerHTML=(j.hallazgos||[]).map(h=>{
     const c=SALUD_COL[h.tipo==='ERROR'?'INCUMPLE':h.tipo==='ADVERTENCIA'?'ALERTA':'CUMPLE'];
-    return `<div style="display:flex;gap:.55rem;align-items:flex-start;padding:.45rem .6rem;border:1px solid var(--bdr);border-left:3px solid ${c};border-radius:0 8px 8px 0;background:var(--card-bg)">
-      <span style="color:${c};font-weight:700;flex-shrink:0">${ICO[h.tipo]||'•'}</span>
-      <div style="flex:1;min-width:0">
-        <div style="font-size:.66rem"><b style="color:${c}">${wfEsc(h.tipo)}</b>
-          <b style="color:var(--t1)"> · ${wfEsc(h.requisito||'')}</b>
-          <span style="color:var(--t3)"> — ${wfEsc(h.articulo||'')} COGEP</span></div>
-        <div style="font-size:.63rem;color:var(--t2);line-height:1.5;margin-top:.15rem">${wfEsc(h.detalle||'')}</div>
-        ${h.evidencia?`<div style="font-size:.6rem;color:var(--t3);font-style:italic;margin-top:.15rem">Evidencia: ${wfEsc(h.evidencia)}</div>`:''}
-        ${h.recomendacion?`<div style="font-size:.6rem;color:${c};margin-top:.15rem">→ ${wfEsc(h.recomendacion)}</div>`:''}
+    return `<div class="wf-finding" style="color:${c}">
+      <span style="font-weight:700;font-size:18px;line-height:1">${ICO[h.tipo]||'•'}</span>
+      <div style="min-width:0">
+        <div class="wf-finding__title"><span style="color:${c}">${wfEsc(h.tipo)}</span> · ${wfEsc(h.requisito||'')}
+          <span class="wf-muted"> — ${wfEsc(h.articulo||'')} COGEP</span></div>
+        <p>${wfEsc(h.detalle||'')}</p>
+        ${h.evidencia?`<p><em>Evidencia: ${wfEsc(h.evidencia)}</em></p>`:''}
+        ${h.recomendacion?`<p style="color:${c}">→ ${wfEsc(h.recomendacion)}</p>`:''}
       </div>
     </div>`;
   }).join('');

@@ -1,31 +1,30 @@
 # ══════════════════════════════════════════════════════════
-#  MALTG Architecture Validator — Backend
-#  UI UX Pro Max Skill — Glassmorphism Dashboard
+#  LegalTechGov — Piloto módulo 06 (API + BFF + trabajador)
+#  Imagen mínima: sin Node.js, sin herramientas de desarrollo,
+#  usuario sin privilegios, sin recarga en caliente.
 # ══════════════════════════════════════════════════════════
 FROM python:3.12-slim
 
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
 WORKDIR /app
 
-# Install system deps (Node.js for uipro-cli + Python for skill search engine)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    ca-certificates \
-    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
-    && apt-get install -y nodejs \
-    && apt-get clean && rm -rf /var/lib/apt/lists/*
-
-# Install uipro-cli globally (UI UX Pro Max skill)
-RUN npm install -g uipro-cli
-
-# Python dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY main.py integration.py ./
+RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
 
+COPY main.py integration.py ./
+COPY pilot ./pilot
+COPY seed ./seed
+
+USER app
 EXPOSE 8080
 
-HEALTHCHECK --interval=20s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=20s --timeout=5s --start-period=30s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/health')" || exit 1
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1"]

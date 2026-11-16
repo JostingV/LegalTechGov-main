@@ -1,12 +1,7 @@
 import json
-import os
-import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 
 from integration import (
-    ZeroTrustSecurity,
     build_integrity_ledger,
     build_open_data_dataset,
     build_xai_envelope,
@@ -107,41 +102,6 @@ class OpenDataTests(unittest.TestCase):
         self.assertNotIn("Unidad secreta", serialized)
         self.assertIn("case-", dataset["schema:identifier"])
         self.assertIn("case_id", open_data_csv(dataset))
-
-
-class ZeroTrustTests(unittest.TestCase):
-    def test_signed_token_scopes_and_case_authorization(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {
-                "ZERO_TRUST_MODE": "enforce",
-                "ZERO_TRUST_SECRET": "a-valid-test-secret-with-more-than-32-characters",
-                "ZERO_TRUST_ISSUER": "test-issuer",
-                "ZERO_TRUST_AUDIENCE": "test-api",
-            }
-            with patch.dict(os.environ, env, clear=False):
-                security = ZeroTrustSecurity(Path(tmp))
-                token = security.issue_demo_token(
-                    subject="tester",
-                    scopes=["workflow:read", "case:read"],
-                    cases=["17230202200123"],
-                )
-                context = security.authenticate("Bearer " + token)
-                self.assertTrue(context.authenticated)
-                self.assertTrue(context.permits("workflow:read"))
-                self.assertFalse(context.permits("workflow:evaluate"))
-                self.assertTrue(context.permits_case("17230202200123.json"))
-                self.assertFalse(context.permits_case("other.json"))
-
-    def test_audit_is_hash_chained(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with patch.dict(os.environ, {"ZERO_TRUST_MODE": "audit"}, clear=False):
-                security = ZeroTrustSecurity(Path(tmp))
-                first = security.append_audit({"subject": "a", "path": "/one"})
-                second = security.append_audit({"subject": "a", "path": "/two"})
-                lines = [json.loads(line) for line in security.audit_path.read_text(encoding="utf-8").splitlines()]
-                self.assertEqual(lines[0]["entry_hash"], first)
-                self.assertEqual(lines[1]["prev_hash"], first)
-                self.assertEqual(lines[1]["entry_hash"], second)
 
 
 if __name__ == "__main__":

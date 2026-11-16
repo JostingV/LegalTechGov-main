@@ -12,24 +12,29 @@ Endpoints:
 from fastapi import FastAPI, Body, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.middleware.cors import CORSMiddleware
 import xml.etree.ElementTree as ET
 import json, hashlib
 import os, re, ssl, urllib.request, datetime, time
 from pathlib import Path
 from uuid import uuid4
+import logging
+
+log = logging.getLogger("maltg")
 
 from integration import (
-    ZeroTrustSecurity,
     build_integrity_ledger,
     build_open_data_dataset,
     build_xai_envelope,
     file_sha256,
-    integration_status,
     open_data_csv,
-    required_scope,
     sha256_hex,
 )
+from pilot import api as pilot_api
+from pilot.config import get_settings as pilot_settings
+from pilot.expediente.source import sanitize_case
+from pilot.security.authz import principal_of
+from pilot.security.gateway import legacy_case_allowed
+from pilot.workflow import ports as workflow_ports
 
 app = FastAPI(
     title="MALTG Architecture Validator API — LegalTech Edition",
@@ -40,7 +45,7 @@ app = FastAPI(
         "governance ontology (TOGAF + COBIT + NIST + LegalTech Domain)."
     ),
 )
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET"], allow_headers=["*"])
+# Sin CORS: el portal y la API comparten origen (BFF). Ningún origen externo puede invocar la API.
 
 # ── Sin caché para el frontend estático (dashboard.css/tab-*.js/páginas) ──
 # El frontend se sirve montado en vivo (./frontend:/frontend:ro, ver
@@ -79,75 +84,36 @@ DT_PATH        = DS_DIR / "DS_Synthetic.json"      # gemelo sintético — el qu
 # (ver docker-compose.yml -> ./storage/workflow:/workflow).
 WF_DIR         = Path("/workflow")                 # JSON BPMN de procedimientos COGEP
 
-# Integración transversal del Plan TIC: XAI, integridad, Zero Trust y Open Data.
-SECURITY = ZeroTrustSecurity(DATA_DIR)
-OPEN_DATA_PSEUDONYM_KEY = os.getenv(
-    "OPEN_DATA_PSEUDONYM_KEY", "development-only-open-data-key-change-me"
-)
+# Integración transversal del Plan TIC. El control de acceso Zero Trust lo aplica
+# el gateway del piloto (pilot.security.gateway): denegación por defecto, OIDC
+# Keycloak, autorización por rol y por causa, auditoría encadenada.
+OPEN_DATA_PSEUDONYM_KEY = pilot_settings().open_data_pseudonym_key
+MAX_UPLOAD_BYTES = pilot_settings().max_upload_bytes
 
 
-@app.middleware("http")
-async def _zero_trust_gateway(request: Request, call_next):
-    """Aplica Zero Trust en modo audit o enforce sin romper el piloto local."""
-    path = request.url.path
-    scope = required_scope(request.method, path)
-    context = SECURITY.authenticate(request.headers.get("authorization"))
-    case_reference = request.query_params.get("file")
-    scope_allowed = context.permits(scope)
-    case_allowed = context.permits_case(case_reference)
-    correlation_id = request.headers.get("x-correlation-id") or str(uuid4())
-    request.state.security_context = context
-    request.state.correlation_id = correlation_id
+def _read_case(path):
+    """Lee una causa heredada SIN datos personales de funcionarios (capa anticorrupción)."""
+    return sanitize_case(json.loads(Path(path).read_text(encoding="utf-8-sig")))
 
-    def audit_access(status_code, decision):
-        if not scope or SECURITY.mode == "off":
-            return
-        SECURITY.append_audit(
-            {
-                "correlation_id": correlation_id,
-                "subject": context.subject,
-                "authenticated": context.authenticated,
-                "method": request.method,
-                "path": path,
-                "required_scope": scope,
-                "case_reference_hash": sha256_hex(Path(case_reference).stem) if case_reference else "",
-                "scope_allowed": scope_allowed,
-                "case_allowed": case_allowed,
-                "decision": decision,
-                "status_code": status_code,
-            }
-        )
 
-    if SECURITY.mode == "enforce" and scope:
-        if not SECURITY.secret_configured:
-            audit_access(503, "deny_not_configured")
-            return JSONResponse(
-                status_code=503,
-                content={"error": "zero_trust_not_configured", "correlation_id": correlation_id},
-            )
-        if not context.authenticated:
-            audit_access(401, "deny_unauthenticated")
-            response = JSONResponse(
-                status_code=401,
-                content={"error": "authentication_required", "correlation_id": correlation_id},
-            )
-            response.headers["WWW-Authenticate"] = "Bearer"
-            return response
-        if not scope_allowed or not case_allowed:
-            audit_access(403, "deny_unauthorized")
-            return JSONResponse(
-                status_code=403,
-                content={"error": "access_denied", "correlation_id": correlation_id},
-            )
+def _ensure_case_access(request, file_name):
+    """Autorización por causa para endpoints heredados que reciben la causa en el cuerpo."""
+    principal = principal_of(request)
+    if pilot_settings().zero_trust_mode != "enforce":
+        return None
+    allowed, _ = legacy_case_allowed(principal, file_name or "")
+    if not allowed:
+        return JSONResponse(status_code=403, content={"error": "case_not_assigned",
+                            "correlation_id": getattr(request.state, "correlation_id", "")})
+    return None
 
-    response = await call_next(request)
-    response.headers["X-Correlation-ID"] = correlation_id
-    response.headers["X-Zero-Trust-Mode"] = SECURITY.mode
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Referrer-Policy"] = "no-referrer"
 
-    audit_access(response.status_code, "allow" if (scope_allowed and case_allowed) else "would_deny")
-    return response
+async def _read_upload(file):
+    """Lee un archivo subido con límite de tamaño (evita agotamiento de memoria)."""
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        return None
+    return raw
 
 OWL_NS   = "http://www.w3.org/2002/07/owl#"
 RDF_NS   = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -1065,14 +1031,22 @@ def _causa_label(d, fallback):
     parts = [p for p in (flujo, juicio, tipo) if p]
     return " - ".join(parts), juicio
 
-@app.get("/api/expedientes", summary="List case (causa) JSON files in /data/LegalCase", tags=["MALTG Data"])
-def get_expedientes():
-    """Lists the decided-case JSON files (causas/juicios) available for overlay."""
+@app.get("/api/expedientes", summary="Causas asignadas al usuario (archivos heredados)", tags=["MALTG Data"])
+def get_expedientes(request: Request):
+    """Lista solo las causas asignadas al usuario autenticado (autorización por causa)."""
     files = []
+    allowed = None
+    if pilot_settings().zero_trust_mode == "enforce":
+        from pilot.db import read_only
+        from pilot.expediente.source import CaseRepository
+        with read_only() as conn:
+            allowed = {e.source_file for e in CaseRepository().list_assigned(conn, principal_of(request).subject)}
     if EXP_DIR.exists():
         for p in sorted(EXP_DIR.glob("*.json")):
+            if allowed is not None and p.name not in allowed:
+                continue
             try:
-                d = json.loads(p.read_text(encoding="utf-8-sig"))
+                d = _read_case(p)
                 label, juicio = _causa_label(d, p.stem)
             except Exception:
                 label, juicio = p.stem, p.stem
@@ -1092,7 +1066,7 @@ def get_expediente(file: str = ""):
     if not name or cand.parent != EXP_DIR.resolve() or not cand.exists():
         return {"error": f"invalid or unknown case file: {file}"}
     try:
-        data = json.loads(cand.read_text(encoding="utf-8-sig"))
+        data = _read_case(cand)
     except json.JSONDecodeError as e:
         return {"error": f"JSON error: {e}"}
 
@@ -1130,47 +1104,33 @@ def get_workflow(file: str = "", row: int = 0):
 
 @app.get("/api/health",      summary="Health check",              tags=["System"])
 def health():
-    return {"status":"ok","version":"3.1.0",
-            "owl_exists":OWL_PATH.exists(),"dt_exists":DT_PATH.exists(),
-            "owl_hash":file_hash(OWL_PATH),"dt_hash":file_hash(DT_PATH),
-            "cogep_kb_exists":KB_PATH.exists(),
-            "integration":"module06-plan-tic-v1", "zero_trust_mode":SECURITY.mode}
+    return {"status": "ok", "version": "3.2.0", "integration": "module06-plan-tic-pilot",
+            "zero_trust_mode": pilot_settings().zero_trust_mode}
 
 
 @app.get("/api/integration/status", summary="Estado de integración del Plan TIC", tags=["Plan TIC Integration"])
 def get_integration_status():
-    return integration_status(SECURITY)
+    """Compatibilidad: delega en el estado real de la plataforma del piloto."""
+    return pilot_api.platform_status()
 
 
 @app.get("/api/security/context", summary="Contexto Zero Trust de la solicitud", tags=["Zero Trust"])
 def get_security_context(request: Request):
-    context = getattr(request.state, "security_context", SECURITY.authenticate(None))
     return {
-        "zero_trust": SECURITY.status(),
-        "identity": context.public_dict(),
+        "zero_trust": {
+            "mode": pilot_settings().zero_trust_mode,
+            "identity_provider": "Keycloak OIDC (RS256/JWKS)",
+            "target_adapter": "Keycloak OIDC/JWKS — mTLS entre servicios pendiente",
+        },
+        "identity": principal_of(request).public_dict(),
         "correlation_id": getattr(request.state, "correlation_id", ""),
     }
 
 
-@app.post("/api/security/demo-token", summary="Token local de demostración", tags=["Zero Trust"])
-def post_security_demo_token(payload: dict = Body(default={})):
-    if not SECURITY.demo_tokens_enabled or SECURITY.mode == "enforce":
-        return JSONResponse(status_code=403, content={"error": "demo_tokens_disabled"})
-    token = SECURITY.issue_demo_token(
-        subject=str(payload.get("subject") or "researcher"),
-        roles=payload.get("roles") or ["researcher"],
-        scopes=payload.get("scopes") or [
-            "workflow:read", "workflow:evaluate", "case:read", "integrity:read", "opendata:read"
-        ],
-        cases=payload.get("cases") or ["*"],
-        ttl_seconds=int(payload.get("ttl_seconds") or 900),
-    )
-    return {
-        "access_token": token,
-        "token_type": "Bearer",
-        "expires_in": min(max(int(payload.get("ttl_seconds") or 900), 60), 3600),
-        "warning": "Token exclusivo del piloto local; en producción usar Keycloak OIDC/JWKS.",
-    }
+@app.post("/api/security/demo-token", summary="Retirado: usar el inicio de sesión con Keycloak", tags=["Zero Trust"])
+def post_security_demo_token():
+    """Los tokens HS256 locales se retiraron: permitían autoemitir cualquier rol."""
+    return JSONResponse(status_code=410, content={"error": "demo_tokens_removed", "login": "/auth/login"})
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1424,7 +1384,7 @@ def get_cogep_juicio(file: str = ""):
     if not name or cand.parent != EXP_DIR.resolve() or not cand.exists():
         return {"error": f"invalid or unknown case file: {file}"}
     try:
-        data = json.loads(cand.read_text(encoding="utf-8-sig"))
+        data = _read_case(cand)
     except json.JSONDecodeError as e:
         return {"error": f"JSON error: {e}"}
     label, _ = _causa_label(data, name)
@@ -1505,7 +1465,9 @@ async def post_cogep_juicio_pdf(file: UploadFile = FFile(...)):
     """
     kb = load_kb()
     if "error" in kb: return kb
-    raw = await file.read()
+    raw = await _read_upload(file)
+    if raw is None:
+        return JSONResponse(status_code=413, content={"error": "archivo_demasiado_grande"})
     text = _doc_to_text(file.filename or "", raw)
     if not text.strip():
         return {"error": "El documento no contiene texto extraíble (¿PDF escaneado sin OCR?). Para PDFs complejos instale pypdf y reconstruya la imagen."}
@@ -1700,21 +1662,27 @@ def analizar_actuacion(text: str, acto_id: str = "", expediente: str = ""):
 from fastapi import Form
 
 @app.post("/api/cogep/analisis", summary="Análisis IA de una actuación judicial (PDF/TXT): errores jurídicos", tags=["COGEP IA"])
-async def post_cogep_analisis(file: UploadFile = FFile(...), acto: str = Form(""), expediente: str = Form("")):
+async def post_cogep_analisis(request: Request, file: UploadFile = FFile(...), acto: str = Form(""), expediente: str = Form("")):
     """
     Recibe el documento de una actividad procesal + el acto seleccionado por el usuario.
     El agente lee el PDF, valida los requisitos legales del acto contra la ontología
     COGEP y devuelve los hallazgos (errores/advertencias) con artículo y evidencia.
     """
-    raw = await file.read()
+    denied = _ensure_case_access(request, expediente)
+    if denied is not None:
+        return denied
+    raw = await _read_upload(file)
+    if raw is None:
+        return JSONResponse(status_code=413, content={"error": "archivo_demasiado_grande"})
     text = _doc_to_text(file.filename or "", raw)
     if not text.strip():
         return {"error": ("El documento no contiene texto extraíble. Si es un PDF escaneado se requiere OCR; "
                           "si es un PDF con fuentes especiales, instale pypdf (requirements.txt) y reconstruya la imagen.")}
     try:
         return analizar_actuacion(text, acto_id=acto, expediente=expediente)
-    except Exception as e:
-        return {"error": f"Error del agente de análisis: {e}"}
+    except Exception:
+        log.exception("fallo del agente de análisis documental")
+        return {"error": "El agente de análisis no pudo procesar el documento."}
 
 
 # ─── BLOCKCHAIN: evidencia local + contrato de anclaje inmutable ─────────────
@@ -1731,7 +1699,7 @@ def get_ledger(file: str = ""):
     cand = (EXP_DIR / name).resolve()
     if not name or cand.parent != EXP_DIR.resolve() or not cand.exists():
         return {"error": f"invalid or unknown case file: {file}"}
-    data = json.loads(cand.read_text(encoding="utf-8-sig"))
+    data = _read_case(cand)
     acts = sorted(data.get("actividades") or [], key=lambda a: str(a.get("FechaProvidencia") or ""))
     ledger = build_integrity_ledger(acts)
     ledger["juicio"] = data.get("juicio")
@@ -1756,14 +1724,13 @@ def verify_ledger(file: str = ""):
 
 
 # ─── OPEN DATA: vista pseudonimizada JSON-LD / CSV + DCAT ────────────────────
-@app.get("/api/v1/opendata", summary="Vista Open Data pseudonimizada", tags=["Tecnologías"])
 @app.get("/api/opendata", summary="Vista Open Data pseudonimizada (compatibilidad)", tags=["Tecnologías"])
 def get_opendata(file: str = "", format: str = "jsonld"):
     name = Path(file).name
     cand = (EXP_DIR / name).resolve()
     if not name or cand.parent != EXP_DIR.resolve() or not cand.exists():
         return {"error": f"invalid or unknown case file: {file}"}
-    data = json.loads(cand.read_text(encoding="utf-8-sig"))
+    data = _read_case(cand)
     dataset = build_open_data_dataset(data, OPEN_DATA_PSEUDONYM_KEY)
     if format.lower() == "csv":
         return PlainTextResponse(
@@ -1786,7 +1753,7 @@ def get_integrated_evaluation(request: Request, file: str = ""):
         return judgement
     ledger = get_ledger(file)
     dataset = get_opendata(file)
-    context = getattr(request.state, "security_context", SECURITY.authenticate(None))
+    context = principal_of(request)
     return {
         "evaluation_id": str(uuid4()),
         "process": {"code": "141", "name": "Sumario COGEP"},
@@ -1809,7 +1776,7 @@ def get_integrated_evaluation(request: Request, file: str = ""):
             "privacy": dataset.get("privacy") if isinstance(dataset, dict) else None,
         },
         "zero_trust": {
-            "mode": SECURITY.mode,
+            "mode": pilot_settings().zero_trust_mode,
             "identity": context.public_dict(),
             "correlation_id": getattr(request.state, "correlation_id", ""),
         },
@@ -1847,7 +1814,7 @@ def _chat_load(file):
     cand = (EXP_DIR / name).resolve()
     if not name or cand.parent != EXP_DIR.resolve() or not cand.exists():
         return None
-    data = json.loads(cand.read_text(encoding="utf-8-sig"))
+    data = _read_case(cand)
     label, _ = _causa_label(data, name)
     data["label"] = label
     return data
@@ -2021,11 +1988,15 @@ class ChatReq(BaseModel):
     question: str = ""
 
 @app.post("/api/cogep/chat", summary="Chat IA sobre la causa (razonador COGEP)", tags=["COGEP IA"])
-def post_cogep_chat(req: ChatReq):
+def post_cogep_chat(req: ChatReq, request: Request):
+    denied = _ensure_case_access(request, req.file)
+    if denied is not None:
+        return denied
     try:
-        return cogep_chat_answer(req.file, req.question)
-    except Exception as e:
-        return {"answer": f"Error del razonador: {e}", "intent": "error", "sugerencias": []}
+        return cogep_chat_answer(req.file, req.question[:1000])
+    except Exception:
+        log.exception("fallo del razonador del chat")
+        return {"answer": "El razonador no pudo responder la pregunta.", "intent": "error", "sugerencias": []}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -2051,8 +2022,11 @@ def utcnow_iso():
 def _http_get(url, timeout=8):
     """GET con stdlib (sin dependencias). Devuelve (status, html, headers)."""
     ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    # Verificación TLS activada por defecto. Solo para portales con certificados
+    # inválidos se puede desactivar de forma explícita (SCRAPER_INSECURE_TLS=1).
+    if os.getenv("SCRAPER_INSECURE_TLS", "0") == "1":
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     req = urllib.request.Request(url, headers={
         "User-Agent": SCRAPER_UA,
         "Accept": "text/html,application/xhtml+xml",
@@ -2892,7 +2866,7 @@ def _norm_prov(s):
 def _iter_causas():
     if not EXP_DIR.exists(): return
     for p in sorted(EXP_DIR.glob("*.json")):
-        try: d = json.loads(p.read_text(encoding="utf-8-sig"))
+        try: d = _read_case(p)
         except Exception: continue
         label, juicio = _causa_label(d, p.stem)
         yield p.name, label, juicio, d
@@ -4046,6 +4020,16 @@ def get_muestra():
                             "analítica del método (detección de incumplimientos); NO habilita inferencia estadística "
                             "poblacional. El índice empírico global es un indicador sobre la muestra estudiada.")}
 
+
+# ── Raíz de composición del piloto (módulo 06) ─────────────────────────────
+# El motor de reglas COGEP existente se conecta como adaptador del puerto del
+# orquestador; el piloto instala su gateway Zero Trust, la API v1 y el BFF OIDC.
+workflow_ports.configure(
+    rule_engine=razonar_expediente,
+    knowledge_loader=load_kb,
+    knowledge_files=[KB_PATH, FERIADOS_PATH, ADAPT_CFG_PATH],
+)
+pilot_api.install(app)
 
 if FRONT_DIR.exists():
     app.mount("/", StaticFiles(directory=str(FRONT_DIR), html=True), name="static")

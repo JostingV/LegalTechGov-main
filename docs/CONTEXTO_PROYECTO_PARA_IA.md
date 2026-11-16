@@ -228,7 +228,15 @@ Todos permanecen propuestos. Pueden ampliarse mediante nuevos ADR.
 
 ## 7. Decisión arquitectónica vigente
 
-### 7.1 Arquitectura objetivo
+> **Actualización 2026-11-16 (semana 9).** La decisión vigente es
+> [ADR-015](adr/ADR-015-arquitectura-del-piloto.md): monolito modular hexagonal
+> con plataforma de confianza externa real (Keycloak, Hyperledger Besu y
+> PostgreSQL). Reemplaza la topología distribuida descrita abajo, que queda solo
+> como referencia de evolución. El estado implementado está en
+> [SEMANA_09_INTEGRACION.md](SEMANA_09_INTEGRACION.md). El blockchain del piloto
+> es Besu (QBFT), no Fabric.
+
+### 7.1 Arquitectura objetivo (referencia de evolución, ver ADR-015)
 
 **Servicios de grano grueso orientados a eventos, con DDD, diseño hexagonal y Zero Trust.**
 

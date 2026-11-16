@@ -43,7 +43,7 @@ const delay  = ms => new Promise(r => setTimeout(r, ms));
 // Escapado HTML — usado por prácticamente todas las pestañas al inyectar
 // texto dinámico vía innerHTML (nombre histórico "wfEsc", se conserva
 // para no tener que renombrar los ~90 sitios que ya lo llaman así).
-function wfEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function wfEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 
 // Word-wrap para etiquetas de SVG: <text> no salta de línea solo, así que hay
 // que partir el texto y emitir un <tspan> por línea. Devuelve SIEMPRE un array

@@ -1,0 +1,8 @@
+{
+  "description": "Reglas de asignación de causas para los usuarios de prueba del piloto. No contiene números de causa: se resuelven contra el índice al arrancar.",
+  "rules": [
+    {"subject": "juez.demo", "process": "141", "offset": 0, "limit": 12},
+    {"subject": "revisor.demo", "process": "141", "offset": 0, "limit": 12},
+    {"subject": "investigador.demo", "all": true}
+  ]
+}

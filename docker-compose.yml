@@ -1,63 +1,130 @@
 # ══════════════════════════════════════════════════════════
-#  MALTG Architecture Validator — Docker Compose
-#  ► Edita ./storage/data/MALTG_ontology.owl       → Tab Ontología se actualiza en 5s
-#  ► Edita ./storage/data/sdt/SDT_Synthetic.json   → Tab Gemelo Digital / Validación
-#  ► Coloca .json en ./storage/data/sdt/ o ./storage/digitalShadow/ → aparecen en el
-#    selector del tab "05 Digital Shadow Maturity"
-#  ► El botón "Get" de "04 Get Digital Shadow" persiste sus resultados
-#    (scraping + DS_<dominio>_<fecha>.json) en ./storage/digitalShadow/
+#  LegalTechGov — Piloto integrado del módulo 06 (Plan TIC)
+#
+#  app        API FastAPI + BFF OIDC + frontend del módulo 06   → http://localhost:8082
+#  worker     Lotes Merkle y anclaje en blockchain (mismo código)
+#  postgres   Persistencia: un esquema por contexto acotado
+#  keycloak   Proveedor de identidad OIDC (Zero Trust)            → http://localhost:8180
+#  besu       Red blockchain permisionada Hyperledger Besu (QBFT)
+#
+#  Arranque:  docker compose up -d --build
+#  Requiere:  .env con los secretos (copiar desde .env.example)
 # ══════════════════════════════════════════════════════════
+
+name: legaltechgov-pilot
+
+x-app-env: &app-env
+  ENVIRONMENT: development
+  ZERO_TRUST_MODE: ${ZERO_TRUST_MODE:-enforce}
+  DATABASE_URL: postgresql+psycopg://ltg_app:${POSTGRES_PASSWORD:?definir en .env}@postgres:5432/legaltechgov
+  APP_PUBLIC_URL: http://localhost:${LTG_PORT:-8082}
+  ALLOWED_ORIGINS: http://localhost:${LTG_PORT:-8082},http://127.0.0.1:${LTG_PORT:-8082}
+  OIDC_ISSUER: http://localhost:${KEYCLOAK_PORT:-8180}/realms/legaltechgov
+  OIDC_INTERNAL_BASE: http://keycloak:8080/realms/legaltechgov
+  OIDC_CLIENT_ID: legaltech-portal
+  OIDC_CLIENT_SECRET: ${LTG_PORTAL_CLIENT_SECRET:?definir en .env}
+  OIDC_AUDIENCE: legaltech-api
+  CASE_PSEUDONYM_KEY: ${CASE_PSEUDONYM_KEY:?definir en .env}
+  OPEN_DATA_PSEUDONYM_KEY: ${OPEN_DATA_PSEUDONYM_KEY:?definir en .env}
+  BESU_RPC_URL: http://besu:8545
+  ANCHOR_PRIVATE_KEY: ${ANCHOR_PRIVATE_KEY:?definir en .env}
+  DATA_DIR: /data
+  ASSIGNMENTS_FILE: /app/seed/case_assignments.json
 
 services:
 
-  maltg:
+  app:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: maltg-v2-validator-local
+    image: legaltechgov/pilot:week9
+    container_name: ltg-app
     ports:
-      - "127.0.0.1:${MALTG_PORT:-8082}:8080"
+      - "127.0.0.1:${LTG_PORT:-8082}:8080"
+    environment: *app-env
     volumes:
-      # Data files mounted as volumes (lectura/escritura: el backend persiste cambios de score)
-      - ./storage/data:/data
-      # Resultados de "04 Get Digital Shadow" / "05 Digital Shadow Maturity":
-      # scraping (snapshots+manifest+PROTOCOLO.md) y los DS_<dominio>_<fecha>.json generados
-      - ./storage/digitalShadow:/digitalShadow
-      # Flujos BPMN de procedimientos COGEP (tab "06 Workflow")
-      - ./storage/workflow:/workflow
-      # Frontend mounted too → edit HTML without rebuild
-      - ./frontend:/frontend:ro
-      # Backend completo montado → módulos de integración disponibles sin rebuild
-      - ./backend:/app:ro
-    # Override image CMD to enable hot-reload on backend edits
-    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--reload"]
+      - ./storage/data:/data                       # conocimiento COGEP y causas (las causas no se versionan)
+      - ./storage/workflow:/workflow:ro            # flujos BPMN (Proceso 141)
+      - ./storage/digitalShadow:/digitalShadow     # módulos heredados 04/05
+      - ./frontend:/frontend:ro                    # portal (módulo 06)
+    depends_on:
+      postgres: {condition: service_healthy}
+      keycloak: {condition: service_started}
     restart: unless-stopped
-    environment:
-      - PYTHONUNBUFFERED=1
-      - DASHBOARD_STYLE=glassmorphism
-      # Zero Trust del piloto: audit mantiene compatibilidad; enforce exige JWT válido.
-      - ZERO_TRUST_MODE=${ZERO_TRUST_MODE:-audit}
-      - ZERO_TRUST_SECRET=${ZERO_TRUST_SECRET:-}
-      - ZERO_TRUST_ISSUER=${ZERO_TRUST_ISSUER:-maltg-local}
-      - ZERO_TRUST_AUDIENCE=${ZERO_TRUST_AUDIENCE:-maltg-api}
-      - ZERO_TRUST_DEMO_TOKENS=${ZERO_TRUST_DEMO_TOKENS:-1}
-      - OPEN_DATA_PSEUDONYM_KEY=${OPEN_DATA_PSEUDONYM_KEY:-development-only-open-data-key-change-me}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+
+  worker:
+    image: legaltechgov/pilot:week9
+    container_name: ltg-worker
+    command: ["python", "-m", "pilot.worker"]
+    environment: *app-env
+    depends_on:
+      app: {condition: service_started}
+      besu: {condition: service_started}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "python", "-c",
-             "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/health')"]
-      interval: 20s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
-    labels:
-      - "com.maltg.version=3.1.0"
-      - "com.maltg.description=MALTG Module 06 LegalTech Integration Pilot"
-      - "com.maltg.owl=MALTG_onto.owl"
-      - "com.maltg.dt=dt_arch.json"
-      - "com.maltg.ui=glassmorphism"
-      - "com.maltg.fonts=Outfit+Space+Grotesk+DM+Mono"
+      disable: true
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: ltg-postgres
+    environment:
+      POSTGRES_DB: legaltechgov
+      POSTGRES_USER: ltg_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definir en .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ltg_app -d legaltechgov"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    container_name: ltg-keycloak
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-ltg-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?definir en .env}
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8180}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      LTG_PORTAL_CLIENT_SECRET: ${LTG_PORTAL_CLIENT_SECRET:?definir en .env}
+      LTG_TESTS_CLIENT_SECRET: ${LTG_TESTS_CLIENT_SECRET:?definir en .env}
+      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx768m"
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"
+    volumes:
+      - kcdata:/opt/keycloak/data
+      - ./infrastructure/keycloak:/opt/keycloak/data/import:ro
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+  besu:
+    image: hyperledger/besu:25.10.0
+    container_name: ltg-besu
+    entrypoint: ["bash", "/config/entrypoint.sh"]
+    environment:
+      BESU_OPTS: "-Xmx768m"
+    volumes:
+      - ./infrastructure/besu:/config:ro
+      - besudata:/var/lib/ltg-besu
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  pgdata:
+  kcdata:
+  besudata:
 
 networks:
   default:
-    name: maltg-net
-    driver: bridge
+    name: ltg-net
