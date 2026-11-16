@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+<script>
+  /* Tema aplicado ANTES de pintar (core.js llega con defer, demasiado
+     tarde para evitar el parpadeo). Misma clave que index.html. */
+  try {
+    document.documentElement.setAttribute('data-theme',
+      localStorage.getItem('maltg-theme') === 'light' ? 'light' : 'dark');
+  } catch (e) {}
+</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#030711">
+<meta name="color-scheme" content="dark light">
+<title>MALTG Architecture Validator — Guía del Experimento</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.2/standalone/umd/vis-network.min.js" defer></script>
+<script>/* fallback: si vis-network 9 no carga desde el CDN, usar vis 4.21 */
+window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=document.createElement('script');
+  s.src='https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.js'; document.head.appendChild(s); } });</script>
+<!-- Una sola familia de texto en toda la app (Plus Jakarta Sans) y
+     una monoespaciada para los datos duros (IBM Plex Mono). -->
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;0,600;1,400&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap" rel="stylesheet">
+<!-- Estructura primero, luego las dos pieles de tema. El orden importa:
+     dashboard.css (forma) → nocturne.css (oscuro) → aurora.css (claro). -->
+<link rel="stylesheet" href="../assets/css/dashboard.css?v=20260917g">
+<link rel="stylesheet" href="../assets/css/nocturne.css?v=20260917g">
+<link rel="stylesheet" href="../assets/css/aurora.css?v=20260917g">
+<!-- Capa de controles (botones, campos, selects, segmentados).
+     Va la ÚLTIMA: gana por cascada sin !important. -->
+<link rel="stylesheet" href="../assets/css/controls.css?v=20260917g">
+<!-- Runtime compartido (header/nav, tema, animación de arranque) + lógica propia de esta página -->
+<script src="../assets/js/core.js?v=20260917g" defer></script>
+<script src="../assets/js/tab-guia.js?v=20260917g" defer></script>
+</head>
+<body data-page="guia">
+
+<!-- LOADING OVERLAY — misma animación de arranque que el resto del dashboard -->
+<div id="overlay" class="show">
+  <div class="ov-spinner"></div>
+  <div class="ov-msg">Sincronizando ecosistema MALTG</div>
+  <div class="ov-steps" id="ov-steps"></div>
+</div>
+
+<!-- HEADER (inyectado por core.js desde assets/partials/header.html) -->
+<div id="app-header"></div>
+
+<main>
+<div class="section active" id="sec-guia">
+  <div class="stitle">Guía del Experimento · Términos, Aspectos Técnicos y Metodológicos</div>
+
+  <div class="panel" style="margin-bottom:1rem">
+    <div class="ph"><div class="ptitle">🔎 Buscar en la guía</div><span class="pbadge d" id="gu-n">—</span></div>
+    <div style="padding:.7rem 1rem">
+      <!-- Campo de búsqueda compuesto (controls.css §6): la lupa y el
+           input comparten una sola píldora elevada. -->
+      <div class="searchfield">
+        <svg class="searchfield__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/>
+        </svg>
+        <input class="searchfield__input" id="gu-buscar" type="search"
+               placeholder="Escriba un término (ej. F1, MAPE-K, drift, AHP, término legal…)"
+               oninput="guFiltrar()">
+      </div>
+    </div>
+  </div>
+
+  <div id="gu-contenido"></div>
+
+  <div class="panel" style="margin-top:1rem;--ac:var(--gold)">
+    <div class="ph"><div class="ptitle">🎛 Supuestos vigentes del experimento (dinámico)</div>
+      <span class="pbadge g">se fijan en el tab Adaptativo → Supuestos</span></div>
+    <div style="padding:.4rem 1rem 0;font-family:var(--font-mono);font-size:.62rem;color:var(--t3)">
+      Esta tabla lee en vivo los valores asumidos y su procedencia. Ningún parámetro de la simulación está fuera de esta lista.
+    </div>
+    <div id="gu-supuestos" style="padding:.6rem 1rem;overflow-x:auto"></div>
+  </div>
+</div>
+</main>
+
+</body>
+</html>

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+<script>
+  /* Tema aplicado ANTES de pintar (core.js llega con defer, demasiado
+     tarde para evitar el parpadeo). Misma clave que index.html. */
+  try {
+    document.documentElement.setAttribute('data-theme',
+      localStorage.getItem('maltg-theme') === 'light' ? 'light' : 'dark');
+  } catch (e) {}
+</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#030711">
+<meta name="color-scheme" content="dark light">
+<title>MALTG Architecture Validator — Digital Shadow Maturity</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.2/standalone/umd/vis-network.min.js" defer></script>
+<script>/* fallback: si vis-network 9 no carga desde el CDN, usar vis 4.21 */
+window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=document.createElement('script');
+  s.src='https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.js'; document.head.appendChild(s); } });</script>
+<!-- Una sola familia de texto en toda la app (Plus Jakarta Sans) y
+     una monoespaciada para los datos duros (IBM Plex Mono). -->
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;0,600;1,400&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap" rel="stylesheet">
+<!-- Estructura primero, luego las dos pieles de tema. El orden importa:
+     dashboard.css (forma) → nocturne.css (oscuro) → aurora.css (claro). -->
+<link rel="stylesheet" href="../assets/css/dashboard.css?v=20260917g">
+<link rel="stylesheet" href="../assets/css/nocturne.css?v=20260917g">
+<link rel="stylesheet" href="../assets/css/aurora.css?v=20260917g">
+<!-- Capa de controles (botones, campos, selects, segmentados).
+     Va la ÚLTIMA: gana por cascada sin !important. -->
+<link rel="stylesheet" href="../assets/css/controls.css?v=20260917g">
+<!-- Runtime compartido (header/nav, tema, animación de arranque) + lógica propia de esta página -->
+<script src="../assets/js/core.js?v=20260917g" defer></script>
+<script src="../assets/js/sdtcj-render.js?v=20260917g" defer></script>
+<script src="../assets/js/tab-dt.js?v=20260917g" defer></script>
+</head>
+<body data-page="digitalShadow">
+
+<!-- LOADING OVERLAY — misma animación de arranque que el resto del dashboard -->
+<div id="overlay" class="show">
+  <div class="ov-spinner"></div>
+  <div class="ov-msg">Sincronizando ecosistema MALTG</div>
+  <div class="ov-steps" id="ov-steps"></div>
+</div>
+
+<!-- HEADER (inyectado por core.js desde assets/partials/header.html) Maturity Assessment -->
+<div id="app-header"></div>
+
+<main>
+<div class="section active" id="sec-dt">
+  <div class="panel">
+    <div class="ph">
+      <div class="ptitle"> ❰·SD·❱ Digital·Shadow : </div>
+      <select id="dt-file-select" class="app-select" onchange="onDtFileChange()"
+              style="max-width:600px;margin-right:auto">
+        <option value="">cargando…</option>
+      </select>
+      <div style="display:flex;gap:.45rem">
+        <span class="pbadge g" id="dt-svc-badge">— Servicios</span>
+        <span class="pbadge d" id="dt-ver-badge">v—</span>
+      </div>
+    </div>
+     
+    <div id="dt-wrap"></div>
+    <!-- Tooltip de los componentes del diagrama (lo busca renderDT en tab-dt.js) -->
+    <div id="dtt" style="position:fixed;display:none;pointer-events:none;z-index:60;max-width:280px;
+      background:rgba(6,10,26,.92);border:1px solid rgba(80,120,220,.5);border-radius:10px;padding:.6rem .8rem;
+      font-family:var(--font-mono);font-size:.68rem;color:var(--t1);backdrop-filter:blur(6px)"></div>
+  </div>
+
+  <!-- ── Validación (ex tab 04) — Radar de Madurez + Análisis GAP ── -->
+
+  <div class="stitle">Validación — Contraste MALTG_onto vs DT_arch</div>
+  <div class="val-grid">
+
+    <!-- LEFT: Radar + bars -->
+    <div class="panel">
+      <div class="ph">
+        <div class="ptitle">Radar de Madurez Arquitectural</div>
+        <span class="pbadge" id="radar-badge">8 Dimensiones</span>
+      </div>
+      <div class="src-bar" style="flex-wrap:wrap;gap:.4rem">
+        <span>Fuente:</span><span class="src-file">MALTG_onto.owl</span>
+        <span>+</span>
+        <!-- Sin selector propio: esta sección evalúa siempre el gemelo elegido
+             arriba, en "❰❰SD❱❱ Digital·Shadow". tab-dt.js escribe aquí su nombre. -->
+        <span style="display:inline-flex;align-items:center;gap:.35rem">
+          <span style="color:var(--t3);font-size:.56rem">SDT:</span>
+          <span class="src-file" id="val-sdt-label">—</span>
+        </span>
+        <span class="vsep">·</span><span>Calculado:</span><span class="src-ts" id="val-ts">—</span>
+      </div>
+      <div class="pbody">
+        <!-- RADAR — wrapper has explicit height so Chart.js never sees zero -->
+        <div class="radar-canvas-wrap">
+          <canvas id="radarChart"></canvas>
+        </div>
+        <div style="margin-top:1.2rem">
+          <div style="font-size:.59rem;color:var(--t2);margin-bottom:.6rem;letter-spacing:.12em;text-transform:uppercase">
+            Puntuaciones por Dimensión — MALTG_onto.owl <span style="color:var(--cyan)">■</span> / DT_arch.json <span style="color:var(--gold)">■</span>
+          </div>
+          <div id="metric-rows"><div style="font-size:.62rem;color:var(--t3);padding:.5rem">Pulsa "Recargar Datos" para calcular…</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: GAP analysis -->
+    <div class="panel">
+      <div class="ph">
+        <div class="ptitle">Análisis GAP — MALTG_onto vs DT_arch</div>
+        <span class="pbadge" id="gap-badge">Delta Analysis</span>
+      </div>
+      <div class="pbody">
+        <!-- GAP BAR CHART — wrapper has explicit height -->
+        <div class="gap-canvas-wrap">
+          <canvas id="gapChart"></canvas>
+        </div>
+        <div class="score-cards">
+          <div class="sc-card">
+            <div class="sc-card-label">Score MALTG_onto</div>
+            <div class="sc-card-val" style="color:var(--cyan)" id="sc-onto">—</div>
+            <div class="sc-card-sub up">↑ Ontología OWL</div>
+          </div>
+          <div class="sc-card">
+            <div class="sc-card-label">Score DT_arch</div>
+            <div class="sc-card-val" style="color:var(--gold)" id="sc-dt">—</div>
+            <div class="sc-card-sub neutral">→ Digital Shadow</div>
+          </div>
+          <div class="sc-card">
+            <div class="sc-card-label">GAP Global</div>
+            <div class="sc-card-val" style="color:var(--rose)" id="sc-gap">—</div>
+            <div class="sc-card-sub down" id="sc-gap-sub">—</div>
+          </div>
+        </div>
+        <div id="gap-table">
+          <div class="gap-row hdr">
+            <div>Dimensión</div>
+            <div class="gap-val gap-onto">Onto</div>
+            <div class="gap-val gap-dt">DT</div>
+            <div class="gap-val" style="color:var(--rose);text-align:right">GAP</div>
+            <div class="gap-val gap-cov">Cob%</div>
+          </div>
+        </div>
+        <div style="margin-top:.9rem;padding:.75rem;background:var(--card-bg);border:1px solid var(--bdr);border-radius:6px">
+          <div style="font-size:.57rem;color:var(--t3);letter-spacing:.12em;text-transform:uppercase;margin-bottom:.5rem">Top brechas</div>
+          <div id="top-gaps"><div style="font-size:.6rem;color:var(--t3)">Sin datos aún…</div></div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Vista estilo SDT_CJ del gemelo seleccionado en el selector -->
+  <div class="panel" style="margin-top:1rem">
+    <div class="ph"><div class="ptitle">Dimensiones de Gobernanza · Hallazgos y Brechas</div>
+      <span class="pbadge d" id="dt-sdtcj-dims-badge">—</span></div>
+    <div id="dt-sdtcj-dims" style="padding:.4rem"></div>
+  </div>
+  <div class="panel" style="margin-top:1rem">
+    <div class="ph"><div class="ptitle">Detalle completo del SDT · Componentes &amp; Fuentes</div>
+      <span class="pbadge g" id="dt-sdtcj-detail-badge">—</span></div>
+    <div id="dt-sdtcj-detail" style="padding:.4rem"></div>
+  </div>
+
+</div>
+</main>
+
+</body>
+</html>

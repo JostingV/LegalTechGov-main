@@ -1,0 +1,23 @@
+pat_paper/
+.claude/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Copias/backups de datos
+*" - Copy".json
+*.bak
+
+# Configuración y evidencias locales del piloto
+.env
+storage/data/zero_trust_audit.jsonl
+
+# Datos reales de expedientes (contienen datos personales: LOPDP).
+# Nunca se versionan; se montan en el contenedor desde el disco local.
+storage/data/LegalCase/
+storage/data/salud_global_cache.json
+
+# Estado local de la plataforma del piloto
+infrastructure/besu/data/
+*.log

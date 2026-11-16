@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MALTG Architecture Validator — Inicio</title>
+<meta name="color-scheme" content="dark light">
+<script>
+  /* Tema aplicado ANTES de pintar, para que no parpadee el tema
+     equivocado. Misma clave que usa core.js en las 13 páginas. */
+  try {
+    document.documentElement.setAttribute('data-theme',
+      localStorage.getItem('maltg-theme') === 'light' ? 'light' : 'dark');
+  } catch (e) {}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Una sola familia de texto en toda la app (Plus Jakarta Sans) y
+     una monoespaciada para los datos duros (IBM Plex Mono). -->
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,500;0,600;1,400&family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap" rel="stylesheet">
+<!-- Estructura primero, luego las dos pieles de tema:
+     inicio.css (forma) → nocturne.css (oscuro) → aurora.css (claro). -->
+<link rel="stylesheet" href="assets/css/inicio.css?v=20260917g">
+<link rel="stylesheet" href="assets/css/nocturne.css?v=20260917g">
+<link rel="stylesheet" href="assets/css/aurora.css?v=20260917g">
+<!-- Capa de controles (botones, campos, selects, segmentados).
+     Va la ÚLTIMA: gana por cascada sin !important. -->
+<link rel="stylesheet" href="assets/css/controls.css?v=20260917g">
+</head>
+<body>
+<div id="app">
+  <!-- ══ FONDO ══ Tres capas, de atrás hacia delante:
+       1 · .bg-glow   — el halo de acento que ya estaba, ahora más tenue
+       2 · .bg-grid   — malla de paso 100 con distorsión de barril (los
+                        puntos se empujan hacia fuera del centro en
+                        proporción al cuadrado de su distancia), recortada
+                        con una máscara radial para que se desvanezca
+                        antes de tocar los bordes. El trazo sale de
+                        --hero-grid-line, así que sigue al tema.
+       3 · .bg-halos  — tres halos radiales (violeta, azul y menta)
+                        asomando por el borde inferior.
+       La malla va inline y no como imagen de fondo: un SVG externo no
+       lee las variables CSS de la página y se quedaría del color del
+       tema equivocado al conmutar. -->
+  <div class="bg-glow"></div>
+  <div class="bg-grid">
+    <svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+      <path d="M-312.0 -208.0L-282.4 -129.4L-255.8 -56.4L-232.4 11.5L-212.2 75.1L-195.0 135.0L-181.0 191.7L-170.0 246.0L-162.2 298.4L-157.6 349.5L-156.0 400.0L-157.6 450.5L-162.2 501.6L-170.0 554.0L-181.0 608.3L-195.0 665.0L-212.2 724.9L-232.4 788.5L-255.8 856.4L-282.4 929.4L-312.0 1008.0M-120.3 -176.2L-95.6 -100.8L-73.5 -31.0L-54.0 33.8L-37.1 94.2L-22.8 150.9L-11.1 204.5L-2.0 255.5L4.5 304.7L8.4 352.7L9.7 400.0L8.4 447.3L4.5 495.3L-2.0 544.5L-11.1 595.5L-22.8 649.1L-37.1 705.8L-54.0 766.2L-73.5 831.0L-95.6 900.8L-120.3 976.2M49.8 -150.2L69.5 -77.4L87.2 -10.2L102.8 52.0L116.3 109.8L127.8 163.9L137.1 214.9L144.4 263.3L149.6 309.9L152.7 355.3L153.8 400.0L152.7 444.7L149.6 490.1L144.4 536.7L137.1 585.1L127.8 636.1L116.3 690.2L102.8 748.0L87.2 810.2L69.5 877.4L49.8 950.2M202.5 -130.0L217.3 -59.2L230.6 6.0L242.3 66.1L252.4 121.9L261.0 174.0L268.0 222.9L273.5 269.4L277.4 314.0L279.7 357.3L280.5 400.0L279.7 442.7L277.4 486.0L273.5 530.6L268.0 577.1L261.0 626.0L252.4 678.1L242.3 733.9L230.6 794.0L217.3 859.2L202.5 930.0M342.2 -115.6L352.1 -46.2L360.9 17.5L368.7 76.2L375.5 130.6L381.2 181.2L385.9 228.7L389.5 273.7L392.1 316.9L393.7 358.7L394.2 400.0L393.7 441.3L392.1 483.1L389.5 526.3L385.9 571.3L381.2 618.8L375.5 669.4L368.7 723.8L360.9 782.5L352.1 846.2L342.2 915.6M473.3 -106.9L478.2 -38.4L482.6 24.4L486.5 82.3L489.9 135.8L492.8 185.6L495.1 232.2L496.9 276.3L498.2 318.6L499.0 359.6L499.3 400.0L499.0 440.4L498.2 481.4L496.9 523.7L495.1 567.8L492.8 614.4L489.9 664.2L486.5 717.7L482.6 775.6L478.2 838.4L473.3 906.9M600.0 -104.0L600.0 -35.8L600.0 26.8L600.0 84.3L600.0 137.5L600.0 187.0L600.0 233.3L600.0 277.2L600.0 319.2L600.0 359.9L600.0 400.0L600.0 440.1L600.0 480.8L600.0 522.8L600.0 566.7L600.0 613.0L600.0 662.5L600.0 715.7L600.0 773.2L600.0 835.8L600.0 904.0M726.7 -106.9L721.8 -38.4L717.4 24.4L713.5 82.3L710.1 135.8L707.2 185.6L704.9 232.2L703.1 276.3L701.8 318.6L701.0 359.6L700.7 400.0L701.0 440.4L701.8 481.4L703.1 523.7L704.9 567.8L707.2 614.4L710.1 664.2L713.5 717.7L717.4 775.6L721.8 838.4L726.7 906.9M857.8 -115.6L847.9 -46.2L839.1 17.5L831.3 76.2L824.5 130.6L818.8 181.2L814.1 228.7L810.5 273.7L807.9 316.9L806.3 358.7L805.8 400.0L806.3 441.3L807.9 483.1L810.5 526.3L814.1 571.3L818.8 618.8L824.5 669.4L831.3 723.8L839.1 782.5L847.9 846.2L857.8 915.6M997.5 -130.0L982.7 -59.2L969.4 6.0L957.7 66.1L947.6 121.9L939.0 174.0L932.0 222.9L926.5 269.4L922.6 314.0L920.3 357.3L919.5 400.0L920.3 442.7L922.6 486.0L926.5 530.6L932.0 577.1L939.0 626.0L947.6 678.1L957.7 733.9L969.4 794.0L982.7 859.2L997.5 930.0M1150.2 -150.2L1130.5 -77.4L1112.8 -10.2L1097.2 52.0L1083.7 109.8L1072.2 163.9L1062.9 214.9L1055.6 263.3L1050.4 309.9L1047.3 355.3L1046.2 400.0L1047.3 444.7L1050.4 490.1L1055.6 536.7L1062.9 585.1L1072.2 636.1L1083.7 690.2L1097.2 748.0L1112.8 810.2L1130.5 877.4L1150.2 950.2M1320.3 -176.2L1295.6 -100.8L1273.5 -31.0L1254.0 33.8L1237.1 94.2L1222.8 150.9L1211.1 204.5L1202.0 255.5L1195.5 304.7L1191.6 352.7L1190.3 400.0L1191.6 447.3L1195.5 495.3L1202.0 544.5L1211.1 595.5L1222.8 649.1L1237.1 705.8L1254.0 766.2L1273.5 831.0L1295.6 900.8L1320.3 976.2M1512.0 -208.0L1482.4 -129.4L1455.8 -56.4L1432.4 11.5L1412.2 75.1L1395.0 135.0L1381.0 191.7L1370.0 246.0L1362.2 298.4L1357.6 349.5L1356.0 400.0L1357.6 450.5L1362.2 501.6L1370.0 554.0L1381.0 608.3L1395.0 665.0L1412.2 724.9L1432.4 788.5L1455.8 856.4L1482.4 929.4L1512.0 1008.0M-312.0 -208.0L-232.4 -194.6L-156.8 -182.1L-84.7 -170.6L-15.9 -159.9L49.8 -150.2L112.7 -141.4L173.1 -133.6L231.3 -126.6L287.6 -120.6L342.2 -115.6L395.4 -111.4L447.6 -108.2L498.8 -105.8L549.6 -104.5L600.0 -104.0L650.4 -104.5L701.2 -105.8L752.4 -108.2L804.6 -111.4L857.8 -115.6L912.4 -120.6L968.7 -126.6L1026.9 -133.6L1087.3 -141.4L1150.2 -150.2L1215.9 -159.9L1284.7 -170.6L1356.8 -182.1L1432.4 -194.6L1512.0 -208.0M-243.8 -21.9L-168.7 -11.8L-97.6 -2.5L-30.1 6.2L34.1 14.2L95.3 21.5L153.7 28.0L209.5 33.9L263.2 39.1L314.9 43.6L365.0 47.5L413.6 50.6L461.2 53.0L507.9 54.7L554.1 55.8L600.0 56.1L645.9 55.8L692.1 54.7L738.8 53.0L786.4 50.6L835.0 47.5L885.1 43.6L936.8 39.1L990.5 33.9L1046.3 28.0L1104.7 21.5L1165.9 14.2L1230.1 6.2L1297.6 -2.5L1368.7 -11.8L1443.8 -21.9M-195.0 135.0L-123.2 141.7L-55.4 147.9L8.9 153.7L69.9 159.0L127.8 163.9L182.9 168.3L235.5 172.2L285.9 175.7L334.4 178.7L381.2 181.2L426.6 183.3L471.0 184.9L514.4 186.1L557.4 186.8L600.0 187.0L642.6 186.8L685.6 186.1L729.0 184.9L773.4 183.3L818.8 181.2L865.6 178.7L914.1 175.7L964.5 172.2L1017.1 168.3L1072.2 163.9L1130.1 159.0L1191.1 153.7L1255.4 147.9L1323.2 141.7L1395.0 135.0M-165.8 272.4L-95.9 275.7L-30.0 278.8L32.3 281.7L91.3 284.4L147.3 286.8L200.5 289.0L251.1 291.0L299.6 292.7L346.1 294.2L391.0 295.5L434.4 296.5L476.8 297.3L518.3 297.9L559.3 298.3L600.0 298.4L640.7 298.3L681.7 297.9L723.2 297.3L765.6 296.5L809.0 295.5L853.9 294.2L900.4 292.7L948.9 291.0L999.5 289.0L1052.7 286.8L1108.7 284.4L1167.7 281.7L1230.0 278.8L1295.9 275.7L1365.8 272.4M-156.0 400.0L-86.8 400.0L-21.6 400.0L40.1 400.0L98.5 400.0L153.8 400.0L206.3 400.0L256.3 400.0L304.1 400.0L350.0 400.0L394.2 400.0L437.0 400.0L478.8 400.0L519.6 400.0L560.0 400.0L600.0 400.0L640.0 400.0L680.4 400.0L721.2 400.0L763.0 400.0L805.8 400.0L850.0 400.0L895.9 400.0L943.7 400.0L993.7 400.0L1046.2 400.0L1101.5 400.0L1159.9 400.0L1221.6 400.0L1286.8 400.0L1356.0 400.0M-165.8 527.6L-95.9 524.3L-30.0 521.2L32.3 518.3L91.3 515.6L147.3 513.2L200.5 511.0L251.1 509.0L299.6 507.3L346.1 505.8L391.0 504.5L434.4 503.5L476.8 502.7L518.3 502.1L559.3 501.7L600.0 501.6L640.7 501.7L681.7 502.1L723.2 502.7L765.6 503.5L809.0 504.5L853.9 505.8L900.4 507.3L948.9 509.0L999.5 511.0L1052.7 513.2L1108.7 515.6L1167.7 518.3L1230.0 521.2L1295.9 524.3L1365.8 527.6M-195.0 665.0L-123.2 658.3L-55.4 652.1L8.9 646.3L69.9 641.0L127.8 636.1L182.9 631.7L235.5 627.8L285.9 624.3L334.4 621.3L381.2 618.8L426.6 616.7L471.0 615.1L514.4 613.9L557.4 613.2L600.0 613.0L642.6 613.2L685.6 613.9L729.0 615.1L773.4 616.7L818.8 618.8L865.6 621.3L914.1 624.3L964.5 627.8L1017.1 631.7L1072.2 636.1L1130.1 641.0L1191.1 646.3L1255.4 652.1L1323.2 658.3L1395.0 665.0M-243.8 821.9L-168.7 811.8L-97.6 802.5L-30.1 793.8L34.1 785.8L95.3 778.5L153.7 772.0L209.5 766.1L263.2 760.9L314.9 756.4L365.0 752.5L413.6 749.4L461.2 747.0L507.9 745.3L554.1 744.2L600.0 743.9L645.9 744.2L692.1 745.3L738.8 747.0L786.4 749.4L835.0 752.5L885.1 756.4L936.8 760.9L990.5 766.1L1046.3 772.0L1104.7 778.5L1165.9 785.8L1230.1 793.8L1297.6 802.5L1368.7 811.8L1443.8 821.9M-312.0 1008.0L-232.4 994.6L-156.8 982.1L-84.7 970.6L-15.9 959.9L49.8 950.2L112.7 941.4L173.1 933.6L231.3 926.6L287.6 920.6L342.2 915.6L395.4 911.4L447.6 908.2L498.8 905.8L549.6 904.5L600.0 904.0L650.4 904.5L701.2 905.8L752.4 908.2L804.6 911.4L857.8 915.6L912.4 920.6L968.7 926.6L1026.9 933.6L1087.3 941.4L1150.2 950.2L1215.9 959.9L1284.7 970.6L1356.8 982.1L1432.4 994.6L1512.0 1008.0"/>
+    </svg>
+  </div>
+  <div class="bg-halos"></div>
+
+  <!-- ══ CARRUSEL ══ -->
+  <main class="stage">
+    <div class="rings">
+      <svg class="ring-a" viewBox="0 0 200 200"><circle cx="100" cy="100" r="96" fill="none" stroke="currentColor" stroke-width=".35" stroke-dasharray="30 12" opacity=".35"/></svg>
+      <svg class="ring-b" viewBox="0 0 200 200"><circle cx="100" cy="100" r="84" fill="none" stroke="currentColor" stroke-width=".3" stroke-dasharray="4 14" opacity=".5"/></svg>
+    </div>
+
+    <!-- Autoría de la tesis, en el sitio donde antes iba "SELECCIONE UN
+         MÓDULO". La portada no necesita instrucción de uso —el carrusel
+         se explica solo— y sí necesita decir de quién es el trabajo.
+         Conserva la clase .eyebrow para seguir heredando su posición y
+         la regla que lo oculta en ventanas muy bajas. -->
+    <div class="eyebrow byline">
+      <b class="byline-name">Patricio Paccha</b>
+      <span class="byline-inst">( UPS ) – ( EPN )</span>
+      <span class="byline-year">2026</span>
+    </div>
+
+    <div id="cardStage"></div>
+
+    <div class="stage-controls">
+      <button class="arrow-btn" id="prevBtn" title="Anterior">‹‹</button>
+      <div class="dots" id="dots"></div>
+      <button class="arrow-btn" id="nextBtn" title="Siguiente">››</button>
+    </div>
+
+    <!-- Reloj de sesión, centrado bajo los controles. Antes vivía en el
+         encabezado, que se retiró.
+
+         #apiDot y #apiLabel siguen aquí, ocultos a la vista: inicio.js
+         (probeHealth) escribe en ellos sin comprobar que existan, y
+         borrarlos dejaría el overlay de arranque colgado para siempre.
+         Quedan anunciados por lector de pantalla con role/aria-live;
+         para volver a verlos basta quitarles .visually-hidden. -->
+    <div class="stage-time">
+      <span class="clock" id="clock">—</span>
+      <span class="api-pill visually-hidden" role="status" aria-live="polite">
+        <span class="api-dot" id="apiDot"></span>
+        <span id="apiLabel">SONDEANDO API</span>
+      </span>
+    </div>
+  </main>
+
+  <!-- ══ DETALLE ══ -->
+  <div class="detail-backdrop" id="detailBackdrop" style="display:none">
+    <div class="detail">
+      <div class="detail-head">
+        <div style="min-width:0">
+          <span class="detail-kicker" id="detailKicker"></span>
+          <span class="detail-title" id="detailTitle"></span>
+        </div>
+        <button class="detail-close" id="detailClose">×</button>
+      </div>
+      <span class="detail-desc" id="detailDesc"></span>
+      <div class="detail-stats" id="detailStats"></div>
+      <div class="detail-actions">
+        <a href="#" id="detailOpen" class="btn btn-primary">ABRIR EN EL DASHBOARD</a>
+        <a href="#" id="detailApi" target="_blank" rel="noopener" class="btn btn-ghost">VER ENDPOINT (SWAGGER)</a>
+        <span id="detailApiState"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ ARRANQUE ══ -->
+  <!-- Mismo círculo simple que el overlay de las 13 páginas del dashboard
+       (assets/css/dashboard.css: .ov-spinner) — visible mientras se
+       sondea la API (inicio.js: boot()), no una animación decorativa. -->
+  <div class="boot" id="boot">
+    <div class="boot-spin"></div>
+    <div class="boot-msg">Sincronizando ecosistema MALTG…</div>
+  </div>
+</div>
+
+<script src="assets/js/inicio.js?v=20260917g" defer></script>
+</body>
+</html>

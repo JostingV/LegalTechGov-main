@@ -1,0 +1,387 @@
+/* ═══════════════════════════════════════════════════════════════════
+   INICIO — estructura de la pantalla de arranque (frontend/index.html)
+   ───────────────────────────────────────────────────────────────────
+   Carrusel-mapa de los 13 módulos + la carátula de la aplicación.
+   Equivale a lo que dashboard.css es para las 13 páginas: define la
+   FORMA, nunca el color. Todo color sale de los tokens del tema activo
+   (nocturne.css oscuro / aurora.css claro), por eso esta pantalla se
+   ve correcta en ambos.
+
+   Orden de carga: nocturne.css → inicio.css → aurora.css
+   ═══════════════════════════════════════════════════════════════════ */
+
+html, body { margin: 0; padding: 0; height: 100%; background: var(--color-bg); }
+* { box-sizing: border-box; }
+a { color: var(--color-accent); text-decoration: none; }
+a:hover { color: var(--color-accent-300); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+@keyframes in-pulse   { 0%,100% { opacity:1 } 50% { opacity:.2 } }
+@keyframes in-spin    { to { transform: rotate(360deg) } }
+@keyframes in-spin-rev{ to { transform: rotate(-360deg) } }
+
+html, body { height: 100%; margin: 0; overflow: hidden; }
+
+#app {
+  height: 100vh; overflow: hidden; position: relative;
+  display: flex; flex-direction: column;
+  background: var(--color-bg); color: var(--color-text);
+  font-family: var(--font-body); font-weight: 300;
+  transition: background .35s, color .35s;
+}
+/* ── Fondo del lienzo ─────────────────────────────────────────────
+   Tres capas absolutas dentro de #app, en orden de pintado. Ninguna
+   lleva z-index: la cabecera y el escenario van después en el DOM y
+   son position:relative, así que quedan encima por orden natural.
+   Todas son pointer-events:none — el fondo no intercepta clics.     */
+
+/* 1 · Halo de acento detrás de la carta. Más tenue que antes: ahora
+      convive con la malla y no debe lavarla. */
+.bg-glow {
+  position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(900px 520px at 50% 42%,
+    color-mix(in srgb, var(--color-accent) 10%, var(--color-bg)) 0%,
+    var(--color-bg) 72%);
+}
+
+/* 2 · Malla curva. El SVG vive inline en index.html (paso 100 sobre un
+      lienzo 1200×800, deformado con distorsión de barril) para que el
+      trazo pueda salir de una variable CSS y siga al tema. El contenedor
+      se desborda un poco por los cuatro lados: la deformación empuja las
+      líneas hacia fuera y así no se ve dónde terminan. La máscara radial
+      las funde antes de llegar al borde — sin ella, la rejilla compite
+      con el contenido en las esquinas. */
+.bg-grid {
+  position: absolute; inset: -6% -4% -2%; pointer-events: none;
+  opacity: var(--hero-grid-alpha);
+  -webkit-mask-image: radial-gradient(ellipse 78% 86% at 50% 42%,
+                      #000 34%, transparent 92%);
+          mask-image: radial-gradient(ellipse 78% 86% at 50% 42%,
+                      #000 34%, transparent 92%);
+}
+.bg-grid svg { width: 100%; height: 100%; display: block; }
+.bg-grid path {
+  fill: none;
+  stroke: var(--hero-grid-line);
+  stroke-width: 1;
+  /* El trazo no engorda cuando el SVG se estira al viewport. */
+  vector-effect: non-scaling-stroke;
+}
+
+/* 3 · Tres halos radiales asomando por abajo: violeta a la izquierda,
+      azul al centro y menta a la derecha. Los centros caen por debajo
+      del 100% a propósito — se ve la parte alta de cada halo, no el
+      círculo entero. El blur suaviza la banda de corte del degradado. */
+.bg-halos {
+  position: absolute; inset: 46% -12% -12%; pointer-events: none;
+  opacity: var(--hero-halo-alpha);
+  filter: blur(18px);
+  background:
+    radial-gradient(ellipse 52% 70% at 22%  96%, var(--halo-violet) 0%, transparent 70%),
+    radial-gradient(ellipse 62% 74% at 58% 104%, var(--halo-blue)   0%, transparent 72%),
+    radial-gradient(ellipse 40% 56% at 92%  94%, var(--halo-mint)   0%, transparent 72%);
+}
+
+/* ── Cabecera ─────────────────────────────────────────────────── */
+/* ── Pie del escenario ────────────────────────────────────────────
+   El encabezado (marca + estado de API + reloj) se retiró: el carrusel
+   ocupa ahora la pantalla entera y lo único que sobrevive es el reloj,
+   centrado bajo los controles. Sin barra superior, nada compite con la
+   carta del módulo por la primera mirada.                            */
+.stage-time {
+  position: relative; flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+}
+.clock {
+  font-family: var(--font-mono);
+  font-size: 12px; letter-spacing: .2em; white-space: nowrap;
+  color: var(--color-neutral-500);
+  font-variant-numeric: tabular-nums;   /* los dígitos no bailan al pasar el segundo */
+}
+
+/* El estado de la API sigue en el DOM porque inicio.js escribe en él,
+   pero no se muestra. Oculto de la forma accesible: fuera de la vista
+   y sin tamaño, pero leíble por lector de pantalla — display:none lo
+   silenciaría también para ellos. */
+.api-pill { display: flex; align-items: center; gap: 8px; white-space: nowrap;
+            font-size: 11px; letter-spacing: .12em; color: var(--color-neutral-500); }
+.api-dot  { width: 6px; height: 6px; border-radius: 50%; animation: in-pulse 2.4s ease-in-out infinite; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px;
+  padding: 0; border: 0; overflow: hidden; white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+/* ── Escenario del carrusel ───────────────────────────────────── */
+main.stage {
+  position: relative; flex: 1; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: clamp(14px,3.2vh,34px);
+  min-height: 0; padding: 14px 0;
+  /* El escenario NO se desplaza. Es una composición centrada y fija: los
+     anillos y las cartas laterales se salen del marco a propósito, y con
+     overflow-y:auto ese desborde decorativo sacaba una barra de scroll a
+     todo lo alto de la ventana. Lo que sí hace falta es que la
+     composición quepa en ventanas bajas — de eso se encarga el bloque
+     @media (max-height) del final de esta hoja. */
+  overflow: hidden;
+}
+/* 640px -> 800px: un 25% más grandes. Los dos umbrales de ventana baja
+   del final de la hoja escalan en la misma proporción. */
+.rings { position: absolute; width: 800px; height: 800px; pointer-events: none; opacity: .28; }
+.rings svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ring-a { animation: in-spin 44s linear infinite; }
+.ring-b { animation: in-spin-rev 66s linear infinite; }
+.eyebrow { position: relative; font-size: 11px; letter-spacing: .3em; color: var(--color-neutral-600); }
+
+/* Autoría — tres líneas centradas. El nombre y las instituciones van en
+   el acento, porque son la firma; el año baja a tinta neutra para que
+   no compita. El tracking se afloja respecto al .eyebrow original: a
+   .3em un nombre propio se lee como una sigla. */
+.byline { display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; }
+.byline-name {
+  font-size: 12.5px; font-weight: 700; letter-spacing: .16em;
+  text-transform: uppercase; color: var(--color-accent);
+}
+.byline-inst {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--color-accent);
+}
+.byline-year {
+  font-size: 10.5px; font-weight: 400; letter-spacing: .22em;
+  color: var(--color-neutral-500);
+}
+
+#cardStage {
+  position: relative; width: 100%; flex: 0 1 auto; min-height: 0;
+  height: clamp(216px,42vh,330px); perspective: 1400px;
+  display: flex; align-items: center; justify-content: center;
+}
+
+/* ── Tarjeta de módulo ────────────────────────────────────────── */
+.mod-card {
+  /* 352px -> 422px: un 20% más ancha. El desplazamiento lateral del
+     carrusel en inicio.js se escaló en la misma proporción (232 -> 278)
+     para que las cartas vecinas sigan asomando igual. */
+  /* En pantallas estrechas 422px no cabe, y la carta va absoluta: sin
+     el tope se saldría del marco por los lados. */
+  position: absolute; width: min(422px, calc(100vw - 32px));
+  text-align: left; cursor: pointer;
+  background: var(--color-surface);
+  border: 1px solid var(--color-neutral-900); border-radius: var(--radius-lg);
+  padding: 26px 26px 22px; display: flex; flex-direction: column; gap: 14px;
+  color: var(--color-text); font-family: var(--font-body);
+  box-shadow: 0 0 0 1px var(--color-neutral-900);
+  /* "Back ease" con leve sobrepaso: la carta que llega al centro crece
+     un poco más allá de su tamaño final y se asienta — efecto de zoom,
+     no un simple deslizamiento. (Clic en la carta activa → avanza a la
+     siguiente, ver inicio.js.) */
+  transition: transform .46s cubic-bezier(.34,1.56,.64,1), opacity .46s ease,
+              border-color .3s ease, box-shadow .46s ease;
+}
+.mod-card.is-active {
+  border-color: var(--color-accent-700);
+  box-shadow: 0 0 0 1px var(--color-accent-700), 0 18px 44px rgba(0,0,0,.42);
+}
+.mod-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
+.mod-card-num { font-size: 11px; letter-spacing: .24em; color: var(--color-neutral-600); }
+.mod-card.is-active .mod-card-num { color: var(--color-accent); }
+.mod-card-endpoint { font-size: 10px; letter-spacing: .14em; color: var(--color-neutral-600); white-space: nowrap; }
+.mod-card-body { display: flex; flex-direction: column; gap: 9px; }
+.mod-card-title { font-family: var(--font-heading); font-weight: 500; font-size: 22px; line-height: 1.2; letter-spacing: -.01em; }
+/* Justificado: con la carta a 422px las líneas ya son largas y el
+   bloque cierra limpio por los dos lados. hyphens:auto (el documento
+   declara lang="es") evita los ríos de espacio que salen al justificar
+   sin partir palabras largas como "Multidimensional". */
+.mod-card-desc { font-size: 13.5px; line-height: 1.55; color: var(--color-neutral-400);
+                 text-align: justify; hyphens: auto; text-wrap: pretty; }
+.mod-card-rule {
+  height: 1px;
+  background: linear-gradient(to right, transparent,
+    var(--color-neutral-900) 18%, var(--color-neutral-900) 82%, transparent);
+}
+.mod-card.is-active .mod-card-rule {
+  background: linear-gradient(to right, transparent,
+    var(--color-accent-700) 18%, var(--color-accent-700) 82%, transparent);
+}
+.mod-card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mod-card-meta { font-size: 10.5px; letter-spacing: .16em; color: var(--color-neutral-600); }
+/* Único punto de la carta activa que ABRE el detalle en vez de avanzar
+   a la siguiente carta (inicio.js) — un poco de relleno negativo +
+   hover propio para que se note que es su propio blanco de clic. */
+.mod-card-action {
+  font-size: 10.5px; letter-spacing: .16em; color: var(--color-accent);
+  margin: -6px -8px; padding: 6px 8px; border-radius: var(--radius-sm);
+  transition: background .15s ease, color .15s ease;
+}
+.mod-card-action:hover { background: color-mix(in srgb, var(--color-accent) 14%, transparent); color: var(--color-accent-300); }
+
+/* ── Carátula de la aplicación (tarjeta 00 del carrusel) ──────── */
+/* Primera tarjeta del carrusel: presenta el producto y aloja los dos
+   controles globales de la app (tema y recarga). No navega a ninguna
+   página, por eso es un <div> y no un <button> — así puede contener
+   botones reales dentro sin anidar controles. */
+.mod-card.cover-card {
+  cursor: default;
+  background: linear-gradient(150deg,
+    color-mix(in srgb, var(--color-accent) 12%, var(--color-surface)) 0%,
+    var(--color-surface) 62%);
+}
+.cover-brand { display: flex; align-items: center; gap: 12px; }
+.cover-mark { width: 34px; height: 34px; flex: 0 0 auto; color: var(--color-accent); }
+.cover-title {
+  font-family: var(--font-heading); font-weight: 600;
+  font-size: 30px; line-height: 1; letter-spacing: .06em;
+}
+.cover-sub {
+  /* En negrita: es el nombre del modelo, no una etiqueta de servicio.
+     A 10.5px con .2em de tracking el peso 700 aguanta sin emborronarse;
+     el color sube un escalón de la rampa para que el trazo grueso no
+     quede lavado sobre la superficie clara. */
+  font-size: 10.5px; font-weight: 700; letter-spacing: .2em;
+  color: var(--color-neutral-400);
+  margin-top: 4px; text-transform: uppercase;
+}
+.cover-desc { font-size: 12.5px; line-height: 1.5; color: var(--color-neutral-400);
+              text-align: justify; hyphens: auto; text-wrap: pretty; }
+.cover-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cover-btn {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  font-family: var(--font-body); font-size: 11px; letter-spacing: .12em;
+  text-transform: uppercase; padding: 8px 13px;
+  color: var(--color-neutral-300); background: transparent;
+  border: 1px solid var(--color-neutral-800); border-radius: var(--radius-md);
+  transition: color .2s, border-color .2s, background .2s;
+}
+.cover-btn:hover {
+  color: var(--color-accent); border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+.cover-btn:active { transform: scale(.97); }
+.cover-btn-icon { font-size: 13px; line-height: 1; }
+.cover-btn[data-spin] .cover-btn-icon { animation: in-spin .7s linear infinite; }
+
+/* ── Controles del carrusel ───────────────────────────────────── */
+.stage-controls { position: relative; display: flex; align-items: center; gap: 26px; }
+.arrow-btn {
+  background: transparent; border: 1px solid var(--color-neutral-800); border-radius: 999px;
+  color: var(--color-neutral-400); font-size: 13px; width: 34px; height: 34px;
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+}
+.arrow-btn:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.dots { display: flex; align-items: center; gap: 10px; }
+.dot {
+  height: 3px; width: 12px; border: none; padding: 0; border-radius: 2px;
+  background: var(--color-neutral-800); cursor: pointer; transition: all .3s ease;
+}
+.dot.is-active { width: 34px; background: var(--color-accent); }
+
+/* ── Modal de detalle ─────────────────────────────────────────────
+   Se abre desde "ABRIR ⏎" en la carta activa (.mod-card-action) o con
+   Enter — y aparece SOBRE esa carta: centrado en la pantalla, igual
+   que #cardStage, en vez de anclado abajo como una hoja aparte. La
+   entrada es un zoom (crece desde algo menor que su tamaño final y
+   se asienta con el mismo "back ease" que usan las cartas al
+   recentrarse, ver .mod-card) — no un simple desliz + fundido. */
+.detail-backdrop {
+  position: fixed; inset: 0; z-index: 30;
+  background: color-mix(in srgb, var(--color-bg) 78%, transparent);
+  backdrop-filter: blur(3px);
+  display: flex; align-items: center; justify-content: center; padding: 30px;
+}
+@keyframes detail-zoom-in {
+  from { opacity: 0; transform: scale(.86); }
+  to   { opacity: 1; transform: scale(1); }
+}
+.detail {
+  width: 100%; max-width: 820px; background: var(--color-surface);
+  border: 1px solid var(--color-neutral-800); border-radius: var(--radius-lg);
+  box-shadow: var(--nc-shadow-lg); padding: 28px 30px;
+  display: flex; flex-direction: column; gap: 20px;
+  animation: detail-zoom-in .32s cubic-bezier(.34,1.56,.64,1);
+}
+.detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.detail-kicker { font-size: 10.5px; letter-spacing: .24em; color: var(--color-accent); display: block; }
+.detail-title {
+  font-family: var(--font-heading); font-weight: 500; font-size: 26px;
+  letter-spacing: -.01em; display: block; margin-top: 8px;
+}
+.detail-close {
+  background: transparent; border: 1px solid var(--color-neutral-800); border-radius: 999px;
+  color: var(--color-neutral-400); font-size: 14px; width: 32px; height: 32px;
+  cursor: pointer; flex: 0 0 auto;
+}
+.detail-close:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.detail-desc { font-size: 14.5px; line-height: 1.62; color: var(--color-neutral-300); max-width: 640px; text-wrap: pretty; }
+.detail-stats {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 1px;
+  background: var(--color-neutral-900); border: 1px solid var(--color-neutral-900);
+  border-radius: var(--radius-md); overflow: hidden;
+}
+.detail-stat { background: var(--color-bg); padding: 13px 15px; display: flex; flex-direction: column; gap: 5px; }
+.detail-stat-k { font-size: 9.5px; letter-spacing: .2em; color: var(--color-neutral-600); }
+.detail-stat-v { font-size: 16px; color: var(--color-accent-300); }
+.detail-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.detail-actions span { font-size: 10.5px; letter-spacing: .12em; color: var(--color-neutral-600); }
+
+/* Botones del modal (antes venían del component layer de Nocturne) */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  cursor: pointer; text-decoration: none;
+  font-family: var(--font-heading); font-weight: var(--font-heading-weight);
+  font-size: 11.5px; letter-spacing: .14em; line-height: 1.2;
+  color: var(--color-text); background: transparent;
+  border: 1px solid transparent; padding: var(--space-2) calc(var(--space-3) * 1.2);
+  border-radius: var(--radius-md);
+}
+.btn-primary { color: var(--color-accent); border-color: var(--color-accent); }
+.btn-primary:hover { background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+.btn-ghost { color: var(--color-accent); padding-inline: var(--space-1); }
+.btn-ghost:hover { background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
+
+/* ── Overlay de arranque ──────────────────────────────────────────
+   El mismo círculo simple que .ov-spinner en las 13 páginas del
+   dashboard (assets/css/dashboard.css) — un solo anillo girando, sin
+   la lista de pasos falsa que había antes (boot-lines): el overlay
+   ahora se muestra mientras corre trabajo real (inicio.js: boot()
+   espera a probeHealth()), no una cuenta regresiva decorativa. */
+.boot {
+  position: fixed; inset: 0; background: var(--color-bg); z-index: 40;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+}
+.boot-spin {
+  width: 42px; height: 42px; border-radius: 50%;
+  border: 2px solid var(--color-neutral-900);
+  border-top-color: var(--color-accent);
+  animation: in-spin .7s linear infinite;
+  box-shadow: 0 0 20px color-mix(in srgb, var(--color-accent) 25%, transparent);
+}
+.boot-msg {
+  font-family: var(--font-heading); font-size: 12px;
+  letter-spacing: .15em; color: var(--color-accent-300); text-transform: uppercase;
+}
+
+/* ── Ventanas bajas ───────────────────────────────────────────────
+   Como el escenario ya no se desplaza, la composición tiene que caber.
+   Por debajo de 720px de alto la carta y los anillos se comprimen para
+   que los controles y el reloj sigan visibles; por debajo de 560px se
+   apura un paso más. Los tamaños siguen saliendo de clamp(), así que
+   entre umbrales la transición es continua, no un salto.            */
+@media (max-height: 720px) {
+  main.stage      { gap: clamp(10px, 2.2vh, 20px); padding: 10px 0; }
+  #cardStage      { height: clamp(190px, 38vh, 280px); }
+  .rings          { width: 625px; height: 625px; }
+  .mod-card       { padding: 20px 22px 18px; gap: 11px; }
+  .mod-card-title { font-size: 19px; }
+  .mod-card-desc  { font-size: 12.5px; line-height: 1.5; }
+  .cover-title    { font-size: 25px; }
+  .cover-desc     { font-size: 11.5px; }
+}
+@media (max-height: 560px) {
+  main.stage      { gap: 8px; padding: 6px 0; }
+  #cardStage      { height: clamp(168px, 36vh, 230px); }
+  .rings          { width: 475px; height: 475px; }
+  .mod-card       { padding: 16px 18px 14px; gap: 9px; }
+  .mod-card-title { font-size: 17px; }
+  .mod-card-desc  { font-size: 11.5px; }
+  .eyebrow        { display: none; }
+}

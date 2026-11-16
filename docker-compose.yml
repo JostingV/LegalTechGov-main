@@ -1,0 +1,63 @@
+# ══════════════════════════════════════════════════════════
+#  MALTG Architecture Validator — Docker Compose
+#  ► Edita ./storage/data/MALTG_ontology.owl       → Tab Ontología se actualiza en 5s
+#  ► Edita ./storage/data/sdt/SDT_Synthetic.json   → Tab Gemelo Digital / Validación
+#  ► Coloca .json en ./storage/data/sdt/ o ./storage/digitalShadow/ → aparecen en el
+#    selector del tab "05 Digital Shadow Maturity"
+#  ► El botón "Get" de "04 Get Digital Shadow" persiste sus resultados
+#    (scraping + DS_<dominio>_<fecha>.json) en ./storage/digitalShadow/
+# ══════════════════════════════════════════════════════════
+
+services:
+
+  maltg:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: maltg-v2-validator-local
+    ports:
+      - "127.0.0.1:${MALTG_PORT:-8082}:8080"
+    volumes:
+      # Data files mounted as volumes (lectura/escritura: el backend persiste cambios de score)
+      - ./storage/data:/data
+      # Resultados de "04 Get Digital Shadow" / "05 Digital Shadow Maturity":
+      # scraping (snapshots+manifest+PROTOCOLO.md) y los DS_<dominio>_<fecha>.json generados
+      - ./storage/digitalShadow:/digitalShadow
+      # Flujos BPMN de procedimientos COGEP (tab "06 Workflow")
+      - ./storage/workflow:/workflow
+      # Frontend mounted too → edit HTML without rebuild
+      - ./frontend:/frontend:ro
+      # Backend completo montado → módulos de integración disponibles sin rebuild
+      - ./backend:/app:ro
+    # Override image CMD to enable hot-reload on backend edits
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--reload"]
+    restart: unless-stopped
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DASHBOARD_STYLE=glassmorphism
+      # Zero Trust del piloto: audit mantiene compatibilidad; enforce exige JWT válido.
+      - ZERO_TRUST_MODE=${ZERO_TRUST_MODE:-audit}
+      - ZERO_TRUST_SECRET=${ZERO_TRUST_SECRET:-}
+      - ZERO_TRUST_ISSUER=${ZERO_TRUST_ISSUER:-maltg-local}
+      - ZERO_TRUST_AUDIENCE=${ZERO_TRUST_AUDIENCE:-maltg-api}
+      - ZERO_TRUST_DEMO_TOKENS=${ZERO_TRUST_DEMO_TOKENS:-1}
+      - OPEN_DATA_PSEUDONYM_KEY=${OPEN_DATA_PSEUDONYM_KEY:-development-only-open-data-key-change-me}
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/health')"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    labels:
+      - "com.maltg.version=3.1.0"
+      - "com.maltg.description=MALTG Module 06 LegalTech Integration Pilot"
+      - "com.maltg.owl=MALTG_onto.owl"
+      - "com.maltg.dt=dt_arch.json"
+      - "com.maltg.ui=glassmorphism"
+      - "com.maltg.fonts=Outfit+Space+Grotesk+DM+Mono"
+
+networks:
+  default:
+    name: maltg-net
+    driver: bridge
