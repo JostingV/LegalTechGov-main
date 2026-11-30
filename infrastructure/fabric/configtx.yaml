@@ -1,0 +1,67 @@
+Organizations:
+  - &OrdererOrg
+    Name: OrdererMSP
+    ID: OrdererMSP
+    MSPDir: /network/crypto/ordererOrganizations/orderer.legaltech.local/msp
+    Policies:
+      Readers: {Type: Signature, Rule: "OR('OrdererMSP.member')"}
+      Writers: {Type: Signature, Rule: "OR('OrdererMSP.member')"}
+      Admins: {Type: Signature, Rule: "OR('OrdererMSP.admin')"}
+    OrdererEndpoints: ["fabric-orderer:7050"]
+  - &CJ
+    Name: CJMSP
+    ID: CJMSP
+    MSPDir: /network/crypto/peerOrganizations/cj.legaltech.local/msp
+    Policies:
+      Readers: {Type: Signature, Rule: "OR('CJMSP.admin', 'CJMSP.peer', 'CJMSP.client')"}
+      Writers: {Type: Signature, Rule: "OR('CJMSP.admin', 'CJMSP.client')"}
+      Admins: {Type: Signature, Rule: "OR('CJMSP.admin')"}
+      Endorsement: {Type: Signature, Rule: "OR('CJMSP.peer')"}
+    AnchorPeers:
+      - {Host: peer0.cj.legaltech.local, Port: 7051}
+      - {Host: peer1.cj.legaltech.local, Port: 7051}
+Capabilities:
+  Channel: &ChannelCapabilities {V2_0: true}
+  Orderer: &OrdererCapabilities {V2_0: true}
+  Application: &ApplicationCapabilities {V2_5: true}
+Application: &ApplicationDefaults
+  Organizations:
+  Policies:
+    Readers: {Type: ImplicitMeta, Rule: "ANY Readers"}
+    Writers: {Type: ImplicitMeta, Rule: "ANY Writers"}
+    Admins: {Type: ImplicitMeta, Rule: "MAJORITY Admins"}
+    LifecycleEndorsement: {Type: ImplicitMeta, Rule: "MAJORITY Endorsement"}
+    Endorsement: {Type: ImplicitMeta, Rule: "MAJORITY Endorsement"}
+  Capabilities: *ApplicationCapabilities
+Orderer: &OrdererDefaults
+  OrdererType: etcdraft
+  EtcdRaft:
+    Consenters:
+      - Host: fabric-orderer
+        Port: 7050
+        ClientTLSCert: /network/crypto/ordererOrganizations/orderer.legaltech.local/orderers/orderer.orderer.legaltech.local/tls/server.crt
+        ServerTLSCert: /network/crypto/ordererOrganizations/orderer.legaltech.local/orderers/orderer.orderer.legaltech.local/tls/server.crt
+  BatchTimeout: 1s
+  BatchSize: {MaxMessageCount: 50, AbsoluteMaxBytes: 99 MB, PreferredMaxBytes: 512 KB}
+  Organizations:
+  Policies:
+    Readers: {Type: ImplicitMeta, Rule: "ANY Readers"}
+    Writers: {Type: ImplicitMeta, Rule: "ANY Writers"}
+    Admins: {Type: ImplicitMeta, Rule: "MAJORITY Admins"}
+    BlockValidation: {Type: ImplicitMeta, Rule: "ANY Writers"}
+  Capabilities: *OrdererCapabilities
+Channel: &ChannelDefaults
+  Policies:
+    Readers: {Type: ImplicitMeta, Rule: "ANY Readers"}
+    Writers: {Type: ImplicitMeta, Rule: "ANY Writers"}
+    Admins: {Type: ImplicitMeta, Rule: "MAJORITY Admins"}
+  Capabilities: *ChannelCapabilities
+Profiles:
+  LegalTechChannel:
+    <<: *ChannelDefaults
+    Orderer:
+      <<: *OrdererDefaults
+      Organizations: [*OrdererOrg]
+    Application:
+      <<: *ApplicationDefaults
+      Organizations: [*CJ]

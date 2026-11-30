@@ -1,0 +1,15 @@
+{
+  "checked_at": "2026-11-25T16:36:55.290400+00:00",
+  "permissions": {
+    "integrity_worker_cannot_read_private_workflows": true,
+    "integrity_worker_cannot_read_opendata_provenance": true,
+    "api_cannot_delete_publication_history": true
+  },
+  "indexed_cases": 47,
+  "workflow_states": {
+    "QUEUED": 1,
+    "AWAITING_REVIEW": 11
+  },
+  "public_datasets": 0,
+  "passed": true
+}

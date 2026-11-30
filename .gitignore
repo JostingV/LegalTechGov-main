@@ -20,4 +20,10 @@ storage/data/salud_global_cache.json
 
 # Estado local de la plataforma del piloto
 infrastructure/besu/data/
+infrastructure/fabric/gateway/target/
 *.log
+
+# Credenciales del testigo externo: solo se distribuyen por un canal autorizado.
+infrastructure/witness/tls/
+infrastructure/witness/client-trust/
+storage/security/

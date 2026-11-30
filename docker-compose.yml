@@ -5,31 +5,62 @@
 #  worker     Lotes Merkle y anclaje en blockchain (mismo código)
 #  postgres   Persistencia: un esquema por contexto acotado
 #  keycloak   Proveedor de identidad OIDC (Zero Trust)            → http://localhost:8180
-#  besu       Red blockchain permisionada Hyperledger Besu (QBFT)
+#  fabric     Blockchain S7: 2 peers, 1 orderer Raft, Gateway Java y testigo HTTPS
+#  besu       Verificación de anclajes históricos (QBFT)
 #
 #  Arranque:  docker compose up -d --build
 #  Requiere:  .env con los secretos (copiar desde .env.example)
 # ══════════════════════════════════════════════════════════
 
 name: legaltechgov-pilot
+include:
+  - compose.blockchain.yml
+  - compose.security.yml
 
 x-app-env: &app-env
   ENVIRONMENT: development
   ZERO_TRUST_MODE: ${ZERO_TRUST_MODE:-enforce}
-  DATABASE_URL: postgresql+psycopg://ltg_app:${POSTGRES_PASSWORD:?definir en .env}@postgres:5432/legaltechgov
-  APP_PUBLIC_URL: http://localhost:${LTG_PORT:-8082}
-  ALLOWED_ORIGINS: http://localhost:${LTG_PORT:-8082},http://127.0.0.1:${LTG_PORT:-8082}
-  OIDC_ISSUER: http://localhost:${KEYCLOAK_PORT:-8180}/realms/legaltechgov
-  OIDC_INTERNAL_BASE: http://keycloak:8080/realms/legaltechgov
+  DATABASE_URL: postgresql+psycopg://ltg_api@postgres:5432/legaltechgov
+  DATABASE_TLS: "1"
+  DATABASE_BOOTSTRAP: "0"
+  SECRETS_FILE: /identity/secrets.json
+  DATA_KEY_FILE: /identity/encryption.json
+  SERVICE_TLS_CA: /identity/ca-and-crl.pem
+  SERVICE_TLS_CERT: /identity/service.crt
+  SERVICE_TLS_KEY: /identity/service.key
+  SECURITY_MANAGER_URL: https://security-manager:8443
+  APP_PUBLIC_URL: https://localhost:${LTG_HTTPS_PORT:-8443}
+  ALLOWED_ORIGINS: https://localhost:${LTG_HTTPS_PORT:-8443},https://127.0.0.1:${LTG_HTTPS_PORT:-8443}
+  SESSION_COOKIE_SECURE: "1"
+  OIDC_ISSUER: https://localhost:${KEYCLOAK_HTTPS_PORT:-8444}/realms/legaltechgov
+  OIDC_INTERNAL_BASE: https://edge:9443/realms/legaltechgov
+  OIDC_INTROSPECTION: "1"
+  TOKEN_MAX_LIFETIME_SECONDS: ${TOKEN_MAX_LIFETIME_SECONDS:-300}
   OIDC_CLIENT_ID: legaltech-portal
-  OIDC_CLIENT_SECRET: ${LTG_PORTAL_CLIENT_SECRET:?definir en .env}
   OIDC_AUDIENCE: legaltech-api
-  CASE_PSEUDONYM_KEY: ${CASE_PSEUDONYM_KEY:?definir en .env}
-  OPEN_DATA_PSEUDONYM_KEY: ${OPEN_DATA_PSEUDONYM_KEY:?definir en .env}
-  BESU_RPC_URL: http://besu:8545
-  ANCHOR_PRIVATE_KEY: ${ANCHOR_PRIVATE_KEY:?definir en .env}
+  BESU_RPC_URL: https://fabric-gateway:8443/legacy
+  ANCHOR_BACKEND: fabric
+  FABRIC_GATEWAY_URL: https://fabric-gateway:8443
+  BLOCKCHAIN_TLS_CA: /identity/ca-and-crl.pem
+  BLOCKCHAIN_TOKEN_FILE: /trust/token
+  WITNESS_URL: ${WITNESS_URL:-https://witness:8443}
+  WITNESS_PUBLIC_KEY_FILE: ${WITNESS_PUBLIC_KEY_FILE:-/trust/witness.pub}
+  WITNESS_TLS_CA: ${WITNESS_TLS_CA:-/identity/ca-and-crl.pem}
+  WITNESS_TOKEN_FILE: ${WITNESS_TOKEN_FILE:-/trust/witness.token}
+  WITNESS_INDEPENDENT: ${WITNESS_INDEPENDENT:-0}
+  INTEGRITY_VERIFY_INTERVAL_SECONDS: ${INTEGRITY_VERIFY_INTERVAL_SECONDS:-300}
+  INTEGRITY_VERIFY_BATCH_SIZE: ${INTEGRITY_VERIFY_BATCH_SIZE:-100}
+  WITNESS_PUBLISH_INTERVAL_SECONDS: ${WITNESS_PUBLISH_INTERVAL_SECONDS:-30}
+  BATCH_MAX_RECORDS: ${BATCH_MAX_RECORDS:-50}
+  BATCH_MAX_AGE_SECONDS: ${BATCH_MAX_AGE_SECONDS:-20}
+  WORKER_INTERVAL_SECONDS: ${WORKER_INTERVAL_SECONDS:-5}
+  RETENTION_DAYS_JSON: ${RETENTION_DAYS_JSON-}
   DATA_DIR: /data
   ASSIGNMENTS_FILE: /app/seed/case_assignments.json
+  ASSIGNMENT_MAX_AGE_SECONDS: ${ASSIGNMENT_MAX_AGE_SECONDS:-300}
+  ASSIGNMENT_RECONCILE_SECONDS: ${ASSIGNMENT_RECONCILE_SECONDS:-60}
+  SESSION_IDLE_SECONDS: ${SESSION_IDLE_SECONDS:-900}
+  SESSION_MAX_SECONDS: ${SESSION_MAX_SECONDS:-28800}
 
 services:
 
@@ -39,27 +70,46 @@ services:
       dockerfile: Dockerfile
     image: legaltechgov/pilot:week9
     container_name: ltg-app
-    ports:
-      - "127.0.0.1:${LTG_PORT:-8082}:8080"
+    command: ["sh", "-c", "umask 0007; exec uvicorn main:app --uds /backend/app.sock --no-access-log --proxy-headers --forwarded-allow-ips='*'"]
     environment: *app-env
     volumes:
       - ./storage/data:/data                       # conocimiento COGEP y causas (las causas no se versionan)
       - ./storage/workflow:/workflow:ro            # flujos BPMN (Proceso 141)
       - ./storage/digitalShadow:/digitalShadow     # módulos heredados 04/05
       - ./frontend:/frontend:ro                    # portal (módulo 06)
+      - trust-client:/trust:ro
+      - identity-app:/identity:ro
+      - backend-socket:/backend
+      - ./infrastructure/security/app_health.py:/health.py:ro
+    networks: [database,identity,anchor-api,witness-api,control]
     depends_on:
       postgres: {condition: service_healthy}
-      keycloak: {condition: service_started}
+      db-migrate: {condition: service_completed_successfully}
+      trust-init: {condition: service_completed_successfully}
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "/health.py"]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
 
   worker:
     image: legaltechgov/pilot:week9
     container_name: ltg-worker
     command: ["python", "-m", "pilot.worker"]
-    environment: *app-env
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql+psycopg://ltg_worker@postgres:5432/legaltechgov
+    volumes:
+      - ./storage/data:/data:ro
+      - ./storage/workflow:/workflow:ro
+      - trust-client:/trust:ro
+      - identity-worker:/identity:ro
+    networks: [database,anchor-api,witness-api,control]
     depends_on:
       app: {condition: service_started}
       besu: {condition: service_started}
@@ -72,6 +122,7 @@ services:
 
   postgres:
     image: postgres:17-alpine
+    entrypoint: ["sh", "/config/start.sh"]
     container_name: ltg-postgres
     environment:
       POSTGRES_DB: legaltechgov
@@ -79,6 +130,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definir en .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./infrastructure/security/postgres:/config:ro
+      - identity-postgres:/identity:ro
+    networks: [database]
+    depends_on:
+      security-init: {condition: service_completed_successfully}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ltg_app -d legaltechgov"]
       interval: 5s
@@ -88,6 +144,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   keycloak:
+    profiles: [legacy-identity]
     image: quay.io/keycloak/keycloak:26.4
     container_name: ltg-keycloak
     command: ["start-dev", "--import-realm", "--http-port=8080"]
@@ -107,6 +164,84 @@ services:
       - ./infrastructure/keycloak:/opt/keycloak/data/import:ro
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
+
+  keycloak-a: &keycloak-secure
+    image: quay.io/keycloak/keycloak:26.4
+    command: ["start", "--import-realm"]
+    environment: &keycloak-env
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak?sslmode=verify-full&sslrootcert=/identity/ca.crt&sslcert=/identity/service.crt&sslkey=/identity/service.pk8
+      KC_DB_USERNAME: keycloak
+      KC_HOSTNAME: https://localhost:${KEYCLOAK_HTTPS_PORT:-8444}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "false"
+      KC_HTTPS_CERTIFICATE_FILE: /identity/service.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /identity/service.key
+      KC_HTTPS_PROTOCOLS: TLSv1.3
+      KC_HTTPS_CLIENT_AUTH: required
+      KC_TRUSTSTORE_PATHS: /identity/ca.crt
+      KC_HTTPS_CERTIFICATES_RELOAD_PERIOD: 1m
+      KC_CACHE: ispn
+      KC_CACHE_STACK: jdbc-ping
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-ltg-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?definir en .env}
+      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx512m"
+    volumes:
+      - identity-keycloak-a:/identity:ro
+      - keycloak-realm:/opt/keycloak/data/import:ro
+    networks: [identity,database]
+    depends_on:
+      realm-prepare: {condition: service_completed_successfully}
+      db-migrate: {condition: service_completed_successfully}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8443"]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      retries: 20
+  keycloak-b:
+    <<: *keycloak-secure
+    command: ["start"]
+    volumes:
+      - identity-keycloak-b:/identity:ro
+    depends_on:
+      keycloak-a: {condition: service_healthy}
+
+  db-migrate:
+    image: legaltechgov/pilot:week9
+    command: ["python", "-m", "pilot.security.bootstrap"]
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql+psycopg://ltg_migrator@postgres:5432/legaltechgov
+      DATABASE_BOOTSTRAP: "1"
+    volumes:
+      - identity-migrator:/identity:ro
+    networks: [database]
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: "no"
+
+  security-tests:
+    profiles: [validation]
+    image: legaltechgov/pilot:week9
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql+psycopg://ltg_migrator@postgres:5432/legaltechgov
+      DATABASE_TLS_CERT: /db-identity/service.crt
+      DATABASE_TLS_KEY: /db-identity/service.key
+    volumes:
+      - ./backend:/app:ro
+      - ./storage/data:/data:ro
+      - ./storage/workflow:/workflow:ro
+      - identity-app:/identity:ro
+      - identity-migrator:/db-identity:ro
+      - identity-probe:/probe:ro
+      - trust-client:/trust:ro
+    networks: [database,identity,anchor-api,witness-api,control,front]
 
   besu:
     image: hyperledger/besu:25.10.0

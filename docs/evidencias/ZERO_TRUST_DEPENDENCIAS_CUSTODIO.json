@@ -1,0 +1,22 @@
+{
+  "executed_at": "2026-11-25T06:14:15+00:00",
+  "completed": true,
+  "scope": "Installed Python packages only; not OS, JVM, npm or external platforms",
+  "scanner_version": "2.10.1",
+  "packages": [
+    {
+      "name": "cffi",
+      "version": "2.1.1"
+    },
+    {
+      "name": "cryptography",
+      "version": "50.0.2"
+    },
+    {
+      "name": "pycparser",
+      "version": "3.12"
+    }
+  ],
+  "vulnerabilities": [],
+  "packages_checked": 3
+}

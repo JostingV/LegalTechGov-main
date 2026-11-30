@@ -43,6 +43,7 @@ def fake_engine(case):
     assert all("Login" not in a for a in case["actividades"]), "el motor nunca debe recibir datos personales"
     result = {"regla": "R-AUD", "nombre": "Audiencia", "articulo": "Art. 333", "estado": "ALERTA",
               "acto_desde": "act_calificacion", "acto_hasta": "act_audiencia", "dias": 11, "termino_dias": 10,
+              "desde_fecha": "2026-01-05", "hasta_fecha": "2026-01-20",
               "exceso": 1, "dictamen": "Se excedió en 1 día."}
     return {"resultados": [result], "evaluadas": 1, "procedimiento": {"id": "SUMARIO"},
             "xai": {"trace": [{"rule_id": "R-AUD"}], "human_review_required": True}}
@@ -111,7 +112,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_legacy_routes_are_denied_by_default(self):
         self.assertEqual(_match_legacy("POST", "/api/adaptativo/kb-cambio").permission, Perm.KNOWLEDGE_ADMIN)
-        self.assertEqual(_match_legacy("POST", "/api/ruta-nueva-sin-mapear").permission, Perm.KNOWLEDGE_ADMIN)
+        self.assertIsNone(_match_legacy("POST", "/api/ruta-nueva-sin-mapear"))
         rule = _match_legacy("GET", "/api/expediente")
         self.assertEqual((rule.permission, rule.case_param), (Perm.CASE_READ, "file"))
         self.assertEqual(_match_legacy("GET", "/api/adaptativo/ranking").permission, Perm.RESEARCH_READ)
@@ -135,10 +136,14 @@ class OrchestratorTests(unittest.TestCase):
     def test_fixed_agent_sequence_and_status(self):
         ctx, trace = self._run()
         self.assertEqual([t["agent"] for t in trace],
-                         ["expediente-ingestion", "act-mapping", "cogep-rules", "xai-explanation"])
+                         ["expediente-ingestion", "act-mapping", "cogep-rules", "document-evidence",
+                          "legal-retrieval", "xai-explanation"])
         self.assertEqual(ctx.status, "NEEDS_REVIEW")
         self.assertEqual(ctx.mapping["coverage"], round(2 / 3, 4))
         self.assertEqual(ctx.xai["trace"][0]["evidence_refs"], {"from_act_events": [1], "to_act_events": [2]})
+        explanation = ctx.xai["explanations"][0]
+        self.assertEqual(explanation["calculation"]["excess_days"], 1)
+        self.assertEqual(ctx.xai["decision_authority"], "HUMAN_ONLY")
 
     def test_same_input_and_knowledge_produce_same_hashes(self):
         first, _ = self._run()

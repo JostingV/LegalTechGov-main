@@ -14,28 +14,36 @@ class Perm:
     WORKFLOW_READ = "workflow:read"
     WORKFLOW_EVALUATE = "workflow:evaluate"
     WORKFLOW_REVIEW = "workflow:review"
+    WORKFLOW_BATCH = "workflow:batch"
     INTEGRITY_VERIFY = "integrity:verify"
     INTEGRITY_ANCHOR = "integrity:anchor"
+    INTEGRITY_SUPPRESS = "integrity:suppress"
     OPENDATA_PREPARE = "opendata:prepare"
     OPENDATA_APPROVE = "opendata:approve"
     AUDIT_READ = "audit:read"
     KNOWLEDGE_ADMIN = "knowledge:admin"
     RESEARCH_READ = "research:read"
     AUTHENTICATED = "authenticated"
+    ASSIGNMENTS_MANAGE = "assignments:manage"
+    SECURITY_MANAGE = "security:manage"
 
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
+    'assignment-manager':frozenset({Perm.ASSIGNMENTS_MANAGE}),
+    'security-operator':frozenset({Perm.AUDIT_READ,Perm.SECURITY_MANAGE}),
+    "data-protection-officer": frozenset({Perm.INTEGRITY_SUPPRESS,Perm.INTEGRITY_VERIFY}),
     "judicial-user": frozenset(
         {Perm.CASE_READ, Perm.WORKFLOW_READ, Perm.WORKFLOW_EVALUATE, Perm.INTEGRITY_VERIFY}
     ),
     "reviewer": frozenset(
-        {Perm.CASE_READ, Perm.WORKFLOW_READ, Perm.WORKFLOW_REVIEW, Perm.INTEGRITY_VERIFY, Perm.INTEGRITY_ANCHOR}
+        {Perm.CASE_READ, Perm.WORKFLOW_READ, Perm.WORKFLOW_REVIEW, Perm.WORKFLOW_BATCH, Perm.INTEGRITY_VERIFY, Perm.INTEGRITY_ANCHOR}
     ),
     "researcher": frozenset(
         {
             Perm.CASE_READ,
             Perm.WORKFLOW_READ,
             Perm.WORKFLOW_EVALUATE,
+            Perm.WORKFLOW_BATCH,
             Perm.INTEGRITY_VERIFY,
             Perm.OPENDATA_PREPARE,
             Perm.RESEARCH_READ,

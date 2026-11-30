@@ -6,7 +6,7 @@ from fastapi import Request
 
 from ..db import read_only
 from ..errors import PilotError
-from ..expediente.assignments import is_assigned
+from ..expediente.assignments import assignment_decision
 from .audit import record_access
 from .policy import CASE_SCOPED, Principal
 
@@ -26,10 +26,8 @@ def authorize(request: Request, permission: str, case_ref: str = "") -> Principa
         status, reason = 403, "missing_permission"
     elif case_ref and permission in CASE_SCOPED:
         with read_only() as conn:
-            if not is_assigned(conn, principal.subject, case_ref):
-                status, reason = 403, "case_not_assigned"
-            else:
-                status = 200
+            allowed,reason=assignment_decision(conn,principal.subject,case_ref)
+            status=200 if allowed else 403
     else:
         status = 200
 

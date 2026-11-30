@@ -20,6 +20,7 @@ import jwt
 from jwt import PyJWKClient
 
 from ..config import get_settings
+from .tls import client as tls_client
 
 ALGORITHMS = ["RS256"]
 LEEWAY_SECONDS = 30
@@ -46,14 +47,20 @@ def _endpoint(path: str, *, public: bool) -> str:
 
 @lru_cache(maxsize=1)
 def _jwks_client() -> PyJWKClient:
-    return PyJWKClient(_endpoint("certs", public=False), cache_keys=True, lifespan=300, timeout=5)
+    class WorkloadJWKClient(PyJWKClient):
+        def fetch_data(self):
+            with tls_client(timeout=5) as client:
+                response=client.get(self.uri); response.raise_for_status(); data=response.json()
+            if self.jwk_set_cache is not None: self.jwk_set_cache.put(data)
+            return data
+    return WorkloadJWKClient(_endpoint("certs",public=False),cache_keys=False,lifespan=30,timeout=5)
 
 
 def verify_access_token(token: str) -> dict:
     settings = get_settings()
     try:
         key = _jwks_client().get_signing_key_from_jwt(token).key
-        return jwt.decode(
+        claims = jwt.decode(
             token,
             key,
             algorithms=ALGORITHMS,
@@ -62,13 +69,24 @@ def verify_access_token(token: str) -> dict:
             leeway=LEEWAY_SECONDS,
             options={"require": ["exp", "iat", "iss", "aud", "sub"]},
         )
+        if settings.oidc_introspection:
+            if claims.get('typ')!='Bearer' or not claims.get('jti') or claims['exp']-claims['iat']>settings.token_max_lifetime_seconds+LEEWAY_SECONDS:
+                raise TokenError('invalid_access_token_profile')
+            with tls_client(timeout=5) as client:
+                response=client.post(_endpoint('token/introspect',public=False),data={'token':token,
+                    'client_id':settings.oidc_client_id,'client_secret':settings.oidc_client_secret})
+            response.raise_for_status()
+            current=response.json()
+            if not current.get('active') or current.get('sub')!=claims['sub']:
+                raise TokenError('token_revoked')
+        return claims
     except jwt.ExpiredSignatureError as exc:
         raise TokenError("token_expired") from exc
     except jwt.InvalidAudienceError as exc:
         raise TokenError("invalid_audience") from exc
     except jwt.InvalidIssuerError as exc:
         raise TokenError("invalid_issuer") from exc
-    except (jwt.PyJWTError, httpx.HTTPError, ValueError) as exc:
+    except (jwt.PyJWTError, httpx.HTTPError, ValueError,OSError) as exc:
         raise TokenError("invalid_token") from exc
 
 
@@ -83,8 +101,9 @@ def verify_id_token(id_token: str, nonce: str) -> dict:
             audience=settings.oidc_client_id,
             issuer=settings.oidc_issuer,
             leeway=LEEWAY_SECONDS,
+            options={'require':['exp','iat','iss','aud','sub','nonce']},
         )
-    except jwt.PyJWTError as exc:
+    except (jwt.PyJWTError,httpx.HTTPError,OSError,ValueError) as exc:
         raise TokenError("invalid_id_token") from exc
     if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
         raise TokenError("invalid_nonce")
@@ -130,7 +149,8 @@ def _token_request(data: dict) -> TokenSet:
     settings = get_settings()
     data = {**data, "client_id": settings.oidc_client_id, "client_secret": settings.oidc_client_secret}
     try:
-        response = httpx.post(_endpoint("token", public=False), data=data, timeout=10)
+        with tls_client(timeout=10) as client:
+            response = client.post(_endpoint("token",public=False),data=data)
     except httpx.HTTPError as exc:
         raise TokenError("idp_unavailable") from exc
     if response.status_code != 200:
@@ -165,14 +185,14 @@ def refresh(refresh_token: str) -> TokenSet:
 def revoke(refresh_token: str) -> None:
     settings = get_settings()
     try:
-        httpx.post(
+        with tls_client(timeout=5) as client:
+            client.post(
             _endpoint("logout", public=False),
             data={
                 "client_id": settings.oidc_client_id,
                 "client_secret": settings.oidc_client_secret,
                 "refresh_token": refresh_token,
             },
-            timeout=5,
-        )
+            )
     except httpx.HTTPError:
         pass

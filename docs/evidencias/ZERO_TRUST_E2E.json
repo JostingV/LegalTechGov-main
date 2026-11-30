@@ -1,0 +1,201 @@
+{
+  "executed_at": "2026-11-25T11:36:11-0500",
+  "scope": "LOCAL_PILOT",
+  "completed": true,
+  "checks": 48,
+  "passed": 48,
+  "results": [
+    {
+      "check": "short tokens rotation brute-force protection active",
+      "passed": true
+    },
+    {
+      "check": "missing_client_certificate_rejected",
+      "passed": true
+    },
+    {
+      "check": "tls12_rejected",
+      "passed": true
+    },
+    {
+      "check": "unavailable_source_does_not_renew_assignments",
+      "passed": true
+    },
+    {
+      "check": "fields_encrypted",
+      "passed": true
+    },
+    {
+      "check": "api_cannot_delete_audit",
+      "passed": true
+    },
+    {
+      "check": "api_cannot_delete_integrity_records",
+      "passed": true
+    },
+    {
+      "check": "worker_cannot_update_audit",
+      "passed": true
+    },
+    {
+      "check": "worker_cannot_write_workflow",
+      "passed": true
+    },
+    {
+      "check": "database_tls13",
+      "passed": true
+    },
+    {
+      "check": "api_cannot_modify_audit",
+      "passed": true
+    },
+    {
+      "check": "api_cannot_create_tables",
+      "passed": true
+    },
+    {
+      "check": "plaintext_database_rejected",
+      "passed": true
+    },
+    {
+      "check": "database_without_client_certificate_rejected",
+      "passed": true
+    },
+    {
+      "check": "cross_identity_database_rejected",
+      "passed": true
+    },
+    {
+      "check": "BFF authorization uses PKCE S256",
+      "passed": true
+    },
+    {
+      "check": "BFF session cookie Secure HttpOnly SameSite",
+      "passed": true
+    },
+    {
+      "check": "browser has no OAuth tokens in cookies",
+      "passed": true
+    },
+    {
+      "check": "BFF authenticated request succeeds",
+      "passed": true
+    },
+    {
+      "check": "logout without Origin is rejected",
+      "passed": true
+    },
+    {
+      "check": "explicit same-origin logout succeeds",
+      "passed": true
+    },
+    {
+      "check": "logged-out BFF cookie cannot be replayed",
+      "passed": true
+    },
+    {
+      "check": "ephemeral operator can authenticate",
+      "passed": true
+    },
+    {
+      "check": "unlisted route denied even to privileged actor",
+      "passed": true
+    },
+    {
+      "check": "ordinary judge cannot manage assignments",
+      "passed": true
+    },
+    {
+      "check": "versioned assignment granted",
+      "passed": true
+    },
+    {
+      "check": "granted case accessible",
+      "passed": true
+    },
+    {
+      "check": "stale assignment denied on next request",
+      "passed": true
+    },
+    {
+      "check": "authoritative reconciliation restores freshness",
+      "passed": true
+    },
+    {
+      "check": "revocation event accepted",
+      "passed": true
+    },
+    {
+      "check": "revocation enforced on next request",
+      "passed": true
+    },
+    {
+      "check": "replayed event is idempotent",
+      "passed": true
+    },
+    {
+      "check": "reconciliation cannot undo revocation",
+      "passed": true
+    },
+    {
+      "check": "older event cannot regrant access",
+      "passed": true
+    },
+    {
+      "check": "repeated denials produce persistent alert",
+      "passed": true
+    },
+    {
+      "check": "auditor cannot acknowledge operational alerts",
+      "passed": true
+    },
+    {
+      "check": "security operator can acknowledge alert",
+      "passed": true
+    },
+    {
+      "check": "refresh rotates successfully",
+      "passed": true
+    },
+    {
+      "check": "spent refresh token rejected",
+      "passed": true
+    },
+    {
+      "check": "revoked IdP session rejected without waiting for JWT expiry",
+      "passed": true
+    },
+    {
+      "check": "probe identity initially valid",
+      "passed": true
+    },
+    {
+      "check": "unexpected workload relation rejected",
+      "passed": true
+    },
+    {
+      "check": "certificate automatically withdrawn within five minutes",
+      "passed": true
+    },
+    {
+      "check": "mTLS rejection and withdrawal persisted as alerts",
+      "passed": true
+    },
+    {
+      "check": "explicit key rotation restores authorized probe",
+      "passed": true
+    },
+    {
+      "check": "login and API survive keycloak-a outage",
+      "passed": true
+    },
+    {
+      "check": "login and API survive keycloak-b outage",
+      "passed": true
+    },
+    {
+      "check": "ephemeral user removed",
+      "passed": true
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "executed_at": "2026-11-25T11:32:23-05:00",
+  "scope": "LOCAL_PILOT; not institutional S9/S11 certification",
+  "stages": [
+    {
+      "name": "unit",
+      "passed": true,
+      "seconds": 8.06,
+      "checks": 131
+    },
+    {
+      "name": "fabric_contract",
+      "passed": true,
+      "seconds": 3.4,
+      "checks": 3
+    },
+    {
+      "name": "blockchain_integration",
+      "passed": true,
+      "seconds": 10.09,
+      "checks": 37
+    },
+    {
+      "name": "workflow_e2e",
+      "passed": true,
+      "seconds": 8.95,
+      "checks": 50
+    },
+    {
+      "name": "blockchain_e2e",
+      "passed": true,
+      "seconds": 49.77,
+      "checks": 17
+    },
+    {
+      "name": "frontend",
+      "passed": true,
+      "seconds": 0.16,
+      "checks": 6
+    },
+    {
+      "name": "benchmark",
+      "passed": true,
+      "seconds": 14.77,
+      "result": {
+        "batches": 5,
+        "records": 50,
+        "seconds_per_10_records_including_anchor_witness_and_verification": [
+          2.129,
+          1.952,
+          2.034,
+          2.01,
+          2.001
+        ],
+        "p95_seconds": 2.129,
+        "scope": "Small local pilot sample, not a capacity or availability certification"
+      }
+    },
+    {
+      "name": "maintenance",
+      "passed": true,
+      "seconds": 4.52,
+      "result": {
+        "restored_proofs": 0,
+        "verified": 0
+      }
+    },
+    {
+      "name": "zero_trust_e2e",
+      "passed": true,
+      "seconds": 128.55,
+      "checks": 48
+    }
+  ],
+  "completed": true,
+  "all_passed": true,
+  "total_checks": 292,
+  "source_sha256": {
+    "docker-compose.yml": "0af263505818ce5770bcd46cd1b00ff0754e6fdd951f518e17f2081cd743374c",
+    "compose.security.yml": "79ac17b91fe7e85f4a595c5935ec2d2239e02fac925ca89d442ce15f19e16da4",
+    "compose.blockchain.yml": "b3a01d70803ddad6037ba0e0aa8c299d1238202216b9b3694e10e2539d652abd",
+    "backend/Dockerfile": "588223c592a914dd86c6f93f58582451905675050f917b69143aca30b3c117e6",
+    "backend/requirements.txt": "40e892693017a62f92f5e514a0d32e8364f41687d1fce72b7bfcd6f523b0b0c1",
+    "backend/requirements.lock": "d6e0b5ffeed63f1e2ae47f6b367e3124a67bd06c7421b58a620b58f716114098",
+    "backend/pilot/security/bootstrap.py": "1ef341439f121a48d31f8e9ca86767b7296fd819eca57d63e29f120b6d0b7d67",
+    "backend/pilot/security/gateway.py": "e43a1e91245ea9bcf51c53c5e44adef05a132aee0c749af4aa950ebd18827c94",
+    "backend/pilot/security/oidc.py": "9a8aecf85e2b4fee2ca01691d72a6a61e057998a73c530ed117bbf799feec329",
+    "backend/pilot/security/encryption.py": "6f34b1d4f1935d4a2ff6cb639ebd655a7a344859df735390fe7c7b83929f2a32",
+    "infrastructure/security/authority.py": "0c956cba2d774aab71aaafe3ab81ad104f5f7652d9fe6163c25ff10b71080270"
+  }
+}

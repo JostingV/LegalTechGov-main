@@ -1,0 +1,208 @@
+{
+  "completed": true,
+  "checks": [
+    {
+      "check": "second executor cannot claim an owned run",
+      "passed": true
+    },
+    {
+      "check": "durable request idempotency",
+      "passed": true
+    },
+    {
+      "check": "conflicting request rejected",
+      "passed": true
+    },
+    {
+      "check": "concurrent duplicate requests create one run",
+      "passed": true
+    },
+    {
+      "check": "two steps committed before simulated process loss",
+      "passed": true
+    },
+    {
+      "check": "durable checkpoint encrypted at rest",
+      "passed": true
+    },
+    {
+      "check": "resumed from checkpoint and reached human review",
+      "passed": true
+    },
+    {
+      "check": "previous agent outputs preserved after resume",
+      "passed": true
+    },
+    {
+      "check": "exactly one evaluation persisted",
+      "passed": true
+    },
+    {
+      "check": "all six steps have auditable events",
+      "passed": true
+    },
+    {
+      "check": "human review separation of duties",
+      "passed": true
+    },
+    {
+      "check": "results without mandatory review can be confirmed for publication",
+      "passed": true
+    },
+    {
+      "check": "voluntary review cannot be recorded twice",
+      "passed": true
+    },
+    {
+      "check": "human decision completes durable run",
+      "passed": true
+    },
+    {
+      "check": "failed agent leaves last good checkpoint and retry state",
+      "passed": true
+    },
+    {
+      "check": "transient failure recovers without repeating completed steps",
+      "passed": true
+    },
+    {
+      "check": "cancelled job never produces evaluation",
+      "passed": true
+    },
+    {
+      "check": "assignment rechecked when queued work starts",
+      "passed": true
+    },
+    {
+      "check": "changed inputs fail closed",
+      "passed": true
+    },
+    {
+      "check": "judge-directed lot rejected",
+      "passed": true
+    },
+    {
+      "check": "rejected lot leaves durable audit evidence",
+      "passed": true
+    },
+    {
+      "check": "unit criterion selects matching source unit",
+      "passed": true
+    },
+    {
+      "check": "period criterion excludes outside dates",
+      "passed": true
+    },
+    {
+      "check": "lot request idempotent",
+      "passed": true
+    },
+    {
+      "check": "mandatory random fraction selected",
+      "passed": true
+    },
+    {
+      "check": "lot list has no judge or case link",
+      "passed": true
+    },
+    {
+      "check": "random case identifiers unique",
+      "passed": true
+    },
+    {
+      "check": "scheduled lot created once and next interval saved",
+      "passed": true
+    },
+    {
+      "check": "only aggregate allowlisted fields released",
+      "passed": true
+    },
+    {
+      "check": "five confirmed synthetic cases meet privacy threshold",
+      "passed": true
+    },
+    {
+      "check": "preparation idempotent",
+      "passed": true
+    },
+    {
+      "check": "draft cannot be downloaded publicly",
+      "passed": true
+    },
+    {
+      "check": "dataset self-approval blocked",
+      "passed": true
+    },
+    {
+      "check": "approval required before publication",
+      "passed": true
+    },
+    {
+      "check": "rejected candidate cannot publish",
+      "passed": true
+    },
+    {
+      "check": "forged SQL approval rejected by recorded decision",
+      "passed": true
+    },
+    {
+      "check": "header-only source change blocks publication",
+      "passed": true
+    },
+    {
+      "check": "published data verified against real Fabric",
+      "passed": true
+    },
+    {
+      "check": "public JSON and CSV have no case IDs or reviewers",
+      "passed": true
+    },
+    {
+      "check": "publication event itself anchored",
+      "passed": true
+    },
+    {
+      "check": "download content verifiable offline with trusted witness key",
+      "passed": true
+    },
+    {
+      "check": "altered download rejected offline",
+      "passed": true
+    },
+    {
+      "check": "overlapping repeated release prohibited",
+      "passed": true
+    },
+    {
+      "check": "competing approved candidates cannot reuse a cohort",
+      "passed": true
+    },
+    {
+      "check": "unexpected personal field blocks public download",
+      "passed": true
+    },
+    {
+      "check": "forged data and SQL hash still fail anchored commitment",
+      "passed": true
+    },
+    {
+      "check": "erasure withdraws dependent releases",
+      "passed": true
+    },
+    {
+      "check": "erasure removes checkpoints and lot links",
+      "passed": true
+    },
+    {
+      "check": "withdrawn download returns gone",
+      "passed": true
+    },
+    {
+      "check": "synthetic publications not left public",
+      "passed": true
+    }
+  ],
+  "total": 50,
+  "passed": 50,
+  "scope": "SYNTHETIC_LOCAL_POSTGRES_FABRIC"
+}

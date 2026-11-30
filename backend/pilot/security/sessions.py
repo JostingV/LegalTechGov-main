@@ -10,9 +10,10 @@ from __future__ import annotations
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass,field
 
 from .oidc import TokenSet
+from ..config import get_settings
 
 SESSION_COOKIE = "ltg_session"
 STATE_COOKIE = "ltg_login_state"
@@ -25,6 +26,15 @@ class Session:
     tokens: TokenSet
     subject: str
     created_at: float
+    last_seen: float = 0
+    refresh_lock: threading.Lock = field(default_factory=threading.Lock,repr=False)
+
+    def current_access_token(self):
+        from .oidc import refresh
+        with self.refresh_lock:
+            if self.tokens.expires_at-30<time.time():
+                self.tokens=refresh(self.tokens.refresh_token)
+            return self.tokens.access_token
 
 
 @dataclass
@@ -56,7 +66,7 @@ class SessionStore:
         return pending
 
     def create(self, tokens: TokenSet, subject: str) -> Session:
-        session = Session(secrets.token_urlsafe(32), tokens, subject, time.time())
+        session = Session(secrets.token_urlsafe(32),tokens,subject,time.time(),time.time())
         with self._lock:
             self._sessions[session.session_id] = session
         return session
@@ -66,9 +76,11 @@ class SessionStore:
             return None
         with self._lock:
             session = self._sessions.get(session_id)
-            if session and session.tokens.refresh_expires_at < time.time():
+            settings=get_settings(); now=time.time()
+            if session and (session.tokens.refresh_expires_at<now or now-session.last_seen>settings.session_idle_seconds or now-session.created_at>settings.session_max_seconds):
                 self._sessions.pop(session_id, None)
                 return None
+            if session: session.last_seen=now
             return session
 
     def update_tokens(self, session_id: str, tokens: TokenSet) -> None:

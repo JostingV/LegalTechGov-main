@@ -1,0 +1,292 @@
+{
+  "executed_at": "2026-11-24T15:14:23-05:00",
+  "scope": "Local S7 pilot; witness operated on the same host; no institutional independence claim",
+  "stages": [
+    {
+      "name": "unit",
+      "passed": true,
+      "seconds": 4.403,
+      "checks": 95
+    },
+    {
+      "name": "fabric_contract",
+      "passed": true,
+      "seconds": 2.311,
+      "checks": 3
+    },
+    {
+      "name": "blockchain_integration",
+      "passed": true,
+      "passed_checks": 37,
+      "seconds": 6.006,
+      "checks": 37,
+      "results": [
+        {
+          "check": "Fabric Gateway Java available",
+          "passed": true
+        },
+        {
+          "check": "duplicate event returns original record",
+          "passed": true
+        },
+        {
+          "check": "conflicting duplicate rejected",
+          "passed": true
+        },
+        {
+          "check": "rollback leaves no orphan record",
+          "passed": true
+        },
+        {
+          "check": "32-byte salt and S7 schema persisted",
+          "passed": true
+        },
+        {
+          "check": "concurrent duplicate delivery creates one record",
+          "passed": true
+        },
+        {
+          "check": "batch durably closed",
+          "passed": true
+        },
+        {
+          "check": "network failure preserves pending batch",
+          "passed": true
+        },
+        {
+          "check": "real Fabric anchor verifies",
+          "passed": true
+        },
+        {
+          "check": "same batch survives failure",
+          "passed": true
+        },
+        {
+          "check": "all five S7 metadata fields committed",
+          "passed": true
+        },
+        {
+          "check": "inclusion path persisted",
+          "passed": true
+        },
+        {
+          "check": "previously anchored root disappearing is divergent",
+          "passed": true
+        },
+        {
+          "check": "retry recovers receipt without new transaction",
+          "passed": true
+        },
+        {
+          "check": "chaincode explicitly rejects overwrite",
+          "passed": true
+        },
+        {
+          "check": "HTTPS witness acknowledges root",
+          "passed": true
+        },
+        {
+          "check": "independent portable verifier validates receipt",
+          "passed": true
+        },
+        {
+          "check": "witness returns identical receipt on retry",
+          "passed": true
+        },
+        {
+          "check": "witness rejects a conflicting root",
+          "passed": true
+        },
+        {
+          "check": "witness rejects fields outside four public metadata",
+          "passed": true
+        },
+        {
+          "check": "gateway credential cannot publish to witness",
+          "passed": true
+        },
+        {
+          "check": "auditor reads and authenticates witness copy directly",
+          "passed": true
+        },
+        {
+          "check": "detect altered payload",
+          "passed": true
+        },
+        {
+          "check": "detect altered salt",
+          "passed": true
+        },
+        {
+          "check": "detect altered invalid salt",
+          "passed": true
+        },
+        {
+          "check": "detect altered index",
+          "passed": true
+        },
+        {
+          "check": "detect altered proof",
+          "passed": true
+        },
+        {
+          "check": "detect batch metadata alteration",
+          "passed": true
+        },
+        {
+          "check": "detect altered access timestamp against anchored checkpoint",
+          "passed": true
+        },
+        {
+          "check": "suppression includes related records",
+          "passed": true
+        },
+        {
+          "check": "all local modules acknowledge erasure",
+          "passed": true
+        },
+        {
+          "check": "suppressed proof retains only membership",
+          "passed": true
+        },
+        {
+          "check": "other records in batch remain verifiable",
+          "passed": true
+        },
+        {
+          "check": "content and salt actually erased",
+          "passed": true
+        },
+        {
+          "check": "detect suppression order altered after erasure",
+          "passed": true
+        },
+        {
+          "check": "suppressed subject cannot reenter",
+          "passed": true
+        },
+        {
+          "check": "old Besu commitment remains valid",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "name": "workflow_e2e",
+      "passed": true,
+      "seconds": 4.368,
+      "checks": 50
+    },
+    {
+      "name": "blockchain_e2e",
+      "passed": true,
+      "passed_checks": 17,
+      "seconds": 59.753,
+      "checks": 17,
+      "results": [
+        {
+          "check": "evaluation created for assigned researcher",
+          "passed": true
+        },
+        {
+          "check": "foreign case proof denied",
+          "passed": true
+        },
+        {
+          "check": "foreign case trace denied",
+          "passed": true
+        },
+        {
+          "check": "foreign case export denied",
+          "passed": true
+        },
+        {
+          "check": "foreign case verify denied",
+          "passed": true
+        },
+        {
+          "check": "suppression requires dedicated role",
+          "passed": true
+        },
+        {
+          "check": "suppression requires dedicated role",
+          "passed": true
+        },
+        {
+          "check": "privacy officer sees exact deletion scope",
+          "passed": true
+        },
+        {
+          "check": "retention never silently erases records",
+          "passed": true
+        },
+        {
+          "check": "unapproved scope cannot be suppressed",
+          "passed": true
+        },
+        {
+          "check": "authorized synthetic suppression completes",
+          "passed": true
+        },
+        {
+          "check": "repeated suppression order is idempotent",
+          "passed": true
+        },
+        {
+          "check": "API distinguishes suppressed content from valid membership",
+          "passed": true
+        },
+        {
+          "check": "ephemeral privileged test user removed",
+          "passed": true
+        },
+        {
+          "check": "real outage retains closed batch and witness queue",
+          "passed": true
+        },
+        {
+          "check": "workflow stays available while ledger is down",
+          "passed": true
+        },
+        {
+          "check": "restart recovers identical batch and signed witness receipt",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "name": "frontend",
+      "passed": true,
+      "seconds": 0.083,
+      "checks": 6
+    },
+    {
+      "name": "benchmark",
+      "passed": true,
+      "seconds": 11.615,
+      "result": {
+        "batches": 5,
+        "records": 50,
+        "seconds_per_10_records_including_anchor_witness_and_verification": [
+          1.968,
+          1.872,
+          1.816,
+          1.844,
+          1.841
+        ],
+        "p95_seconds": 1.968,
+        "scope": "Small local pilot sample, not a capacity or availability certification"
+      }
+    },
+    {
+      "name": "maintenance",
+      "passed": true,
+      "seconds": 2.456,
+      "result": {
+        "restored_proofs": 0,
+        "verified": 0
+      }
+    }
+  ],
+  "all_passed": true
+}

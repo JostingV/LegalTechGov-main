@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import sys
 import urllib.error
 import urllib.parse
@@ -27,6 +28,9 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# The local pilot must not be routed through an operating-system web proxy.
+TLS_CONTEXT=ssl.create_default_context(cafile=str(ROOT/'storage/security/ca.crt'))
+urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=TLS_CONTEXT)))
 
 
 def _dotenv() -> dict[str, str]:
@@ -39,10 +43,9 @@ def _dotenv() -> dict[str, str]:
 
 
 ENV = _dotenv()
-BASE = os.getenv("LTG_BASE_URL", f"http://localhost:{ENV.get('LTG_PORT', '8082')}")
-IDP = os.getenv("LTG_IDP_URL", f"http://localhost:{ENV.get('KEYCLOAK_PORT', '8180')}/realms/legaltechgov")
-REALM = json.loads((ROOT / "infrastructure/keycloak/realm-legaltechgov.json").read_text(encoding="utf-8"))
-PASSWORDS = {u["username"]: u["credentials"][0]["value"] for u in REALM["users"]}
+BASE = os.getenv("LTG_BASE_URL", f"https://127.0.0.1:{ENV.get('LTG_HTTPS_PORT', '8443')}")
+IDP = os.getenv("LTG_IDP_URL", f"https://127.0.0.1:{ENV.get('KEYCLOAK_HTTPS_PORT', '8444')}/realms/legaltechgov")
+PASSWORDS = json.loads((ROOT/'storage/security/demo-users.json').read_text(encoding='utf-8'))
 
 RESULTS: list[tuple[str, bool, str]] = []
 if hasattr(sys.stdout, "reconfigure"):
@@ -151,8 +154,9 @@ def main() -> int:
     if not ok:
         return summary()
     agents = [s["agent"] for s in ev["agent_trace"]]
-    check("WF-02 traza de 5 agentes en orden fijo",
-          agents == ["expediente-ingestion", "act-mapping", "cogep-rules", "xai-explanation", "integrity-registration"],
+    check("WF-02 traza de 7 agentes en orden fijo",
+          agents == ["expediente-ingestion", "act-mapping", "cogep-rules", "document-evidence", "legal-retrieval",
+                     "xai-explanation", "integrity-registration"],
           str(agents))
     check("WF-03 estado válido y autoridad humana",
           ev["status"] in {"NEEDS_REVIEW", "COMPLETED", "NOT_EVALUABLE"}
@@ -161,10 +165,49 @@ def main() -> int:
     check("WF-04 XAI: regla, norma, hechos, cálculo y referencias a actuaciones",
           traces and all({"rule_id", "legal_basis", "facts", "calculation", "evidence_refs"} <= set(t) for t in traces))
     check("WF-05 sin datos personales en la respuesta", "Login" not in json.dumps(ev))
+    xai = ev["xai"]
+    check("XAI-01 cada regla tiene explicación con norma recuperada del COGEP",
+          len(xai["explanations"]) == len(ev["rule_results"]) and all(x["norm"]["found"] for x in xai["explanations"]))
+    evaluated = [x for x in xai["explanations"] if x["status"] != "NO_EVALUABLE"]
+    check("XAI-02 reglas evaluadas con cálculo, contrafactual y confianza",
+          evaluated and all(x["calculation"] and x["counterfactual"] and x["confidence"]["level"] for x in evaluated))
+    check("XAI-03 registro de modelos: ningún LLM decide",
+          any(m["component"].startswith("Modelo de lenguaje") and m["kind"] == "no utilizado" for m in xai["models"]))
+
+    status, docs_cases = call("GET", "/api/v1/cases", investigador)
+    doc_case = next((c for c in docs_cases.get("items", []) if c["case_number"] == "01333202200577"), None)
+    if doc_case:
+        status, dev = call("POST", "/api/v1/workflow-evaluations", investigador, {"case_ref": doc_case["case_ref"],
+                           "purpose": "RESEARCH_VALIDATION"})
+        m = dev.get("xai", {}).get("metrics", {})
+        check("XAI-04 evidencia documental: todos los hechos verificados literalmente",
+              status == 201 and m.get("facts", 0) > 0 and m["facts"] == m["facts_literally_verified"], json.dumps(m)[:200])
+        check("XAI-05 fechas de los documentos coinciden con el SATJE",
+              m.get("date_consistent", 0) > 0 and m.get("date_inconsistent", 1) == 0, json.dumps(m)[:200])
+        frag = next((e["fact"] for x in dev["xai"]["explanations"] for e in x["document_evidence"] if e.get("fact")), None)
+        check("XAI-06 la evidencia cita documento, página y fragmento literal",
+              bool(frag and frag["page"] >= 1 and frag["fragment"] and frag["literal_verified"]))
+    status, search = call("GET", "/api/v1/xai/legal-search?q=" + urllib.parse.quote("término para contestar la demanda"), juez)
+    check("XAI-07 consulta normativa RAG devuelve artículos con términos coincidentes",
+          status == 200 and search["items"] and search["items"][0]["matched_terms"], str(status))
+    status, direct = call("GET", "/api/v1/xai/legal-search?q=" + urllib.parse.quote("Art. 333 num. 3") + "&k=1", juez)
+    check("XAI-08 referencia directa conserva el numeral y respeta k",
+          status == 200 and len(direct["items"]) == 1 and direct["items"][0]["article"] == "Art. 333 num. 3")
+    status, absent = call("GET", "/api/v1/xai/legal-search?q=" + urllib.parse.quote("Art. 333 num. 99"), juez)
+    check("XAI-09 numeral inexistente no se sustituye por otro artículo", status == 200 and absent["items"] == [])
+    check("XAI-10 cálculos fieles al motor y contrafactuales que cambian el resultado",
+          all(x["calculation"]["matches_engine"] and x["counterfactual_scenario"]["changes_status"] for x in evaluated))
+    check("XAI-11 todas las referencias narrativas son resolubles",
+          all(n["refs"] and all(r in x["references"] for r in n["refs"]) for x in xai["explanations"] for n in x["narrative"]))
+    check("XAI-12 confianza etiquetada como heurística no calibrada",
+          all(x["confidence"]["calibrated"] is False for x in xai["explanations"]))
     status, replay = call("POST", "/api/v1/workflow-evaluations", juez,
                           {"case_ref": target["case_ref"], "purpose": "JUDICIAL_SUPPORT"}, {"Idempotency-Key": key})
     check("WF-06 idempotencia: misma clave → misma evaluación",
           status == 201 and replay["evaluation_id"] == ev["evaluation_id"] and replay.get("idempotent_replay"))
+    status, _ = call("POST", "/api/v1/workflow-evaluations", juez,
+                     {"case_ref": target["case_ref"], "purpose": "AUDIT"}, {"Idempotency-Key": key})
+    check("WF-08 reutilizar clave con otro propósito devuelve conflicto", status == 409)
     status, again = call("POST", "/api/v1/workflow-evaluations", juez, {"case_ref": target["case_ref"]})
     check("WF-07 reproducibilidad: misma entrada y conocimiento → mismo result_hash",
           status == 201 and again["result_hash"] == ev["result_hash"] and again["evaluation_id"] != ev["evaluation_id"])
@@ -174,6 +217,10 @@ def main() -> int:
     status, _ = call("POST", path, juez, {"decision": "CONFIRMED"})
     check("REV-01 el juez no tiene rol de revisor → 403", status == 403, str(status))
     if ev["review_status"] == "PENDING":
+        status, _ = call("POST", path, revisor, {"decision": "CORRECTED"})
+        check("REV-05 corregir requiere justificación", status == 422)
+        status, _ = call("POST", path, revisor, {"decision": "CONFIRMED", "rule_decisions": {"inexistente": "CONFIRMED"}})
+        check("REV-06 revisión no acepta reglas inventadas", status == 422)
         status, reviewed = call("POST", path, revisor, {"decision": "CONFIRMED", "comment": "Hallazgos verificados"})
         check("REV-02 revisión humana registrada", status == 201 and reviewed["review_status"] == "CONFIRMED", str(status))
         check("REV-03 la revisión genera su propio registro de integridad",
@@ -183,7 +230,7 @@ def main() -> int:
 
     # ── Anclaje blockchain y verificación ───────────────────────────────
     status, anchored = call("POST", "/api/v1/integrity/anchor-batches", auditor)
-    check("BC-01 lote Merkle cerrado y anclado en Besu",
+    check("BC-01 lote Merkle cerrado y anclado en la red configurada",
           status == 200 and any(r.get("status") == "ANCHORED" for r in anchored.get("anchoring", []))
           or status == 200 and anchored.get("closed_batch") is None, json.dumps(anchored)[:300])
     record_id = ev["integrity_record_id"]
@@ -197,6 +244,12 @@ def main() -> int:
     status, integrity = call("GET", f"/api/v1/cases/{target['case_ref']}/integrity", juez)
     check("BC-04 el expediente no cambió desde la evaluación anclada → INTEGRO",
           status == 200 and integrity.get("verdict") == "INTEGRO", json.dumps(integrity)[:300])
+    status, full = call("POST", f"/api/v1/workflow-evaluations/{ev['evaluation_id']}/verify", juez)
+    check("XAI-13 explicación completa y evidencia verificadas después de revisión humana",
+          status == 200 and full.get("valid") and full.get("checks", {}).get("result_matches_record")
+          and full.get("checks", {}).get("document_sources_unchanged"), json.dumps(full)[:300])
+    status, _ = call("POST", f"/api/v1/workflow-evaluations/{ev['evaluation_id']}/verify")
+    check("XAI-14 verificación XAI exige autenticación", status == 401)
 
     # ── Auditoría ────────────────────────────────────────────────────────
     status, log = call("GET", "/api/v1/audit/access-log?decision=deny&limit=200", auditor)

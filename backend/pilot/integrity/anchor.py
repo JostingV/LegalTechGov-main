@@ -34,6 +34,8 @@ class AnchorReceipt:
     block_number: int
     chain_id: int
     contract_address: str
+    backend: str = "besu"
+    channel: str = ""
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,12 @@ class OnChainRoot:
     submitter: str
     contract_address: str
     chain_id: int
+    backend: str = "besu"
+    channel: str = ""
+    closed_at: str | None = None
+    schema_version: int = 1
+    tx_hash: str | None = None
+    block_number: int | None = None
 
 
 class AnchorPort(Protocol):
@@ -67,6 +75,7 @@ class BesuAnchor:
     """Adaptador web3 hacia el contrato AuditAnchor desplegado en Besu."""
 
     name = "hyperledger-besu-qbft"
+    backend = "besu"
 
     def __init__(self, rpc_url: str, private_key: str):
         self.rpc_url = rpc_url
@@ -84,7 +93,14 @@ class BesuAnchor:
         from web3 import Web3
 
         if self._w3 is None:
-            self._w3 = Web3(Web3.HTTPProvider(self.rpc_url, request_kwargs={"timeout": 10}))
+            options={'timeout':10}
+            if self.rpc_url.startswith('https://'):
+                settings=get_settings()
+                options.update(verify=settings.service_tls_ca,cert=(settings.service_tls_cert,settings.service_tls_key),
+                    headers={'Authorization':'Bearer '+Path(settings.blockchain_token_file).read_text().strip()})
+            import requests
+            session=requests.Session();session.trust_env=False
+            self._w3 = Web3(Web3.HTTPProvider(self.rpc_url,request_kwargs=options,session=session))
             self._account = self._w3.eth.account.from_key(self.private_key)
         try:
             if not self._w3.is_connected():
@@ -109,8 +125,12 @@ class BesuAnchor:
             "chainId": w3.eth.chain_id,
         }
 
-    def _ensure_contract(self):
+    def _ensure_contract(self, *, deploy=False, address_override=None):
         w3 = self._connect()
+        if address_override:
+            if not w3.eth.get_code(address_override):
+                raise AnchorUnavailable("anchored_contract_missing")
+            return w3, w3.eth.contract(address=address_override, abi=self._artifact["abi"])
         if self._contract is not None:
             return w3, self._contract
         chain_id = w3.eth.chain_id
@@ -119,9 +139,10 @@ class BesuAnchor:
             row = conn.execute(select(anchor_config.c.value).where(anchor_config.c.key == key)).first()
         address = row.value if row else ""
         if address and w3.eth.get_code(address) in (b"", b"\x00"):
-            log.warning("el contrato %s no existe en la cadena actual; se redepliega", address)
-            address = ""
+            raise AnchorUnavailable("anchored_contract_missing")
         if not address:
+            if not deploy:
+                raise AnchorUnavailable("contract_not_deployed")
             factory = w3.eth.contract(abi=self._artifact["abi"], bytecode=self._artifact["bytecode"])
             tx = factory.constructor().build_transaction(self._base_tx(w3))
             receipt = self._send(w3, tx)
@@ -136,7 +157,7 @@ class BesuAnchor:
     # ── operaciones del puerto ───────────────────────────────────────────
     def anchor(self, batch_key: str, root_hex: str, record_count: int) -> AnchorReceipt:
         with self._lock:
-            w3, contract = self._ensure_contract()
+            w3, contract = self._ensure_contract(deploy=True)
             tx = contract.functions.registerRoot(
                 _to_bytes32(batch_key), _to_bytes32(root_hex), int(record_count)
             ).build_transaction(self._base_tx(w3))
@@ -148,8 +169,13 @@ class BesuAnchor:
                 contract_address=contract.address,
             )
 
-    def lookup(self, batch_key: str) -> OnChainRoot | None:
-        w3, contract = self._ensure_contract()
+    def lookup(self, batch_key: str, *, contract_address=None) -> OnChainRoot | None:
+        try:
+            w3, contract = self._ensure_contract(address_override=contract_address)
+        except AnchorUnavailable as exc:
+            if str(exc)=='contract_not_deployed' and not contract_address:
+                return None
+            raise
         root, count, anchored_at, submitter = contract.functions.getRoot(_to_bytes32(batch_key)).call()
         if anchored_at == 0:
             return None
@@ -180,12 +206,18 @@ class BesuAnchor:
             return {"adapter": self.name, "available": False, "reason": "unexpected_error"}
 
 
-_ANCHOR: BesuAnchor | None = None
+_ANCHORS = {}
 
 
-def get_anchor() -> BesuAnchor:
-    global _ANCHOR
-    if _ANCHOR is None:
-        settings = get_settings()
-        _ANCHOR = BesuAnchor(settings.besu_rpc_url, settings.anchor_private_key)
-    return _ANCHOR
+def get_anchor(backend: str | None = None):
+    settings = get_settings()
+    backend = backend or settings.anchor_backend
+    if backend not in _ANCHORS:
+        if backend == "fabric":
+            from .fabric import FabricAnchor
+            _ANCHORS[backend] = FabricAnchor(settings)
+        elif backend == "besu":
+            _ANCHORS[backend] = BesuAnchor(settings.besu_rpc_url, settings.anchor_private_key)
+        else:
+            raise AnchorUnavailable("unsupported_anchor_backend")
+    return _ANCHORS[backend]

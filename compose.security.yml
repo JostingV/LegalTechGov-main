@@ -1,0 +1,111 @@
+services:
+  security-init: &authority
+    build: ./infrastructure/security
+    image: legaltechgov/security:1.0
+    command: ["--init"]
+    environment:
+      CERTIFICATE_LIFETIME_HOURS: ${CERTIFICATE_LIFETIME_HOURS:-24}
+    volumes:
+      - security-root:/authority
+      - identity-app:/identities/app
+      - identity-worker:/identities/worker
+      - identity-edge:/identities/edge
+      - identity-portal:/identities/portal
+      - identity-keycloak-a:/identities/keycloak-a
+      - identity-keycloak-b:/identities/keycloak-b
+      - identity-postgres:/identities/postgres
+      - identity-migrator:/identities/migrator
+      - identity-gateway:/identities/gateway
+      - identity-manager:/identities/manager
+      - identity-probe:/identities/probe
+      - identity-witness:/identities/witness
+      - security-logs:/logs
+      - security-migration:/migration
+      - backend-socket:/backend
+      - ./.env:/bootstrap/env:ro
+      - ./storage/security:/exports
+    restart: "no"
+    networks: [control]
+  security-manager:
+    <<: *authority
+    command: []
+    depends_on:
+      security-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+  realm-prepare:
+    image: legaltechgov/security:1.0
+    entrypoint: ["python", "/security/prepare_realm.py"]
+    volumes:
+      - security-migration:/migration:ro
+      - keycloak-realm:/realm
+      - ./.env:/bootstrap/env:ro
+      - ./storage/security:/exports
+      - ./infrastructure/keycloak:/template:ro
+    depends_on:
+      security-init: {condition: service_completed_successfully}
+    restart: "no"
+    networks: [control]
+  edge:
+    build: ./infrastructure/security/proxy
+    image: legaltechgov/security-proxy:1.0
+    volumes:
+      - ./infrastructure/security/proxy/edge.conf:/config/nginx.conf:ro
+      - identity-edge:/identity:ro
+    ports:
+      - "127.0.0.1:${LTG_PORT:-8082}:8082"
+      - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8180"
+      - "127.0.0.1:${LTG_HTTPS_PORT:-8443}:8443"
+      - "127.0.0.1:${KEYCLOAK_HTTPS_PORT:-8444}:8444"
+    networks: [front,identity]
+    depends_on:
+      security-init: {condition: service_completed_successfully}
+      portal-service: {condition: service_started}
+      keycloak-a: {condition: service_started}
+      keycloak-b: {condition: service_started}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp,/var/cache/nginx,/var/run]
+    security_opt: ["no-new-privileges:true"]
+  portal-service:
+    image: legaltechgov/security-proxy:1.0
+    volumes:
+      - ./infrastructure/security/proxy/portal.conf:/config/nginx.conf:ro
+      - identity-portal:/identity:ro
+      - backend-socket:/backend:ro
+      - security-logs:/logs
+    networks: [front]
+    depends_on:
+      security-init: {condition: service_completed_successfully}
+      app: {condition: service_started}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp,/var/cache/nginx,/var/run]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  security-root:
+  security-migration:
+  keycloak-realm:
+  security-logs:
+  backend-socket:
+  identity-app:
+  identity-worker:
+  identity-edge:
+  identity-portal:
+  identity-keycloak-a:
+  identity-keycloak-b:
+  identity-postgres:
+  identity-migrator:
+  identity-gateway:
+  identity-manager:
+  identity-probe:
+  identity-witness:
+networks:
+  front:
+  identity: {internal: true}
+  database: {internal: true}
+  anchor-api: {internal: true}
+  witness-api: {internal: true}
+  control: {internal: true}

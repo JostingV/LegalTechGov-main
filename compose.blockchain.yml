@@ -1,0 +1,171 @@
+# S7 pilot: one institution, one channel, two peers, one Raft orderer.
+services:
+  trust-init:
+    image: legaltechgov/pilot:week9
+    user: "0:0"
+    entrypoint: ["python", "/scripts/init.py"]
+    volumes:
+      - ./infrastructure/trust:/scripts:ro
+      - trust-client:/client
+      - trust-gateway:/gateway
+      - trust-witness:/witness
+      - trust-chaincode:/chaincode
+    restart: "no"
+  fabric-init:
+    image: hyperledger/fabric-tools:2.5.12
+    entrypoint: ["bash", "/config/init.sh"]
+    volumes:
+      - ./infrastructure/fabric:/config:ro
+      - fabric-network:/network
+      - fabric-peer0-identity:/peer0
+      - fabric-peer1-identity:/peer1
+      - fabric-orderer-identity:/orderer
+      - fabric-gateway-identity:/gateway
+    restart: "no"
+  fabric-orderer:
+    image: hyperledger/fabric-orderer:2.5.12
+    environment:
+      ORDERER_GENERAL_LISTENADDRESS: 0.0.0.0
+      ORDERER_GENERAL_LISTENPORT: 7050
+      ORDERER_GENERAL_LOCALMSPID: OrdererMSP
+      ORDERER_GENERAL_LOCALMSPDIR: /identity/msp
+      ORDERER_GENERAL_BOOTSTRAPMETHOD: none
+      ORDERER_CHANNELPARTICIPATION_ENABLED: "true"
+      ORDERER_GENERAL_TLS_ENABLED: "true"
+      ORDERER_GENERAL_TLS_PRIVATEKEY: /identity/tls/server.key
+      ORDERER_GENERAL_TLS_CERTIFICATE: /identity/tls/server.crt
+      ORDERER_GENERAL_TLS_ROOTCAS: "[/identity/tls/ca.crt]"
+      ORDERER_GENERAL_TLS_CLIENTAUTHREQUIRED: "true"
+      ORDERER_GENERAL_TLS_CLIENTROOTCAS: "[/identity/tls/ca.crt,/identity/tls/cj-ca.crt]"
+      ORDERER_ADMIN_LISTENADDRESS: 0.0.0.0:7053
+      ORDERER_ADMIN_TLS_ENABLED: "true"
+      ORDERER_ADMIN_TLS_CERTIFICATE: /identity/tls/server.crt
+      ORDERER_ADMIN_TLS_PRIVATEKEY: /identity/tls/server.key
+      ORDERER_ADMIN_TLS_CLIENTROOTCAS: "[/identity/tls/ca.crt]"
+    volumes:
+      - fabric-orderer-identity:/identity:ro
+      - fabric-orderer-data:/var/hyperledger/production/orderer
+    depends_on:
+      fabric-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+  fabric-peer0: &peer
+    image: hyperledger/fabric-peer:2.5.12
+    environment: &peer-env
+      CORE_PEER_ID: peer0.cj.legaltech.local
+      CORE_PEER_ADDRESS: peer0.cj.legaltech.local:7051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7051
+      CORE_PEER_LOCALMSPID: CJMSP
+      CORE_PEER_MSPCONFIGPATH: /identity/msp
+      CORE_PEER_TLS_ENABLED: "true"
+      CORE_PEER_TLS_CERT_FILE: /identity/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /identity/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /identity/tls/ca.crt
+      CORE_PEER_TLS_CLIENTAUTHREQUIRED: "true"
+      CORE_PEER_TLS_CLIENTROOTCAS_FILES: /identity/tls/ca.crt
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.cj.legaltech.local:7051
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer1.cj.legaltech.local:7051
+      CORE_PEER_GOSSIP_USELEADERELECTION: "false"
+      CORE_PEER_GOSSIP_ORGLEADER: "true"
+      CORE_CHAINCODE_EXTERNALBUILDERS: '[{"name":"ccaas_builder","path":"/opt/hyperledger/ccaas_builder","propagateEnvironment":["CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG"]}]'
+      FABRIC_LOGGING_SPEC: warning
+    volumes:
+      - fabric-peer0-identity:/identity:ro
+      - fabric-peer0-data:/var/hyperledger/production
+    networks:
+      default: {aliases: [peer0.cj.legaltech.local]}
+    depends_on:
+      fabric-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+  fabric-peer1:
+    <<: *peer
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer1.cj.legaltech.local
+      CORE_PEER_ADDRESS: peer1.cj.legaltech.local:7051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer1.cj.legaltech.local:7051
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.cj.legaltech.local:7051
+    volumes:
+      - fabric-peer1-identity:/identity:ro
+      - fabric-peer1-data:/var/hyperledger/production
+    networks:
+      default: {aliases: [peer1.cj.legaltech.local]}
+  fabric-chaincode:
+    build: ./infrastructure/fabric/chaincode
+    image: legaltechgov/anchor-chaincode:2.0
+    command: ["sh", "-c", "while [ ! -s /network/package-id ]; do sleep 1; done; exec node anchor.js"]
+    volumes:
+      - fabric-package:/network:ro
+      - trust-chaincode:/tls:ro
+    depends_on:
+      trust-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+  fabric-setup:
+    image: hyperledger/fabric-tools:2.5.12
+    entrypoint: ["bash", "/config/setup.sh"]
+    volumes:
+      - ./infrastructure/fabric:/config:ro
+      - fabric-network:/network
+      - fabric-package:/package
+      - trust-chaincode:/chaincode-tls:ro
+    depends_on:
+      fabric-peer0: {condition: service_started}
+      fabric-peer1: {condition: service_started}
+      fabric-orderer: {condition: service_started}
+      trust-init: {condition: service_completed_successfully}
+    restart: "no"
+  fabric-gateway:
+    build: ./infrastructure/fabric/gateway
+    image: legaltechgov/fabric-gateway:2.0
+    volumes:
+      - fabric-gateway-identity:/identity:ro
+      - trust-gateway:/tls:ro
+      - identity-gateway:/service-identity:ro
+    networks: [default,anchor-api]
+    depends_on:
+      fabric-setup: {condition: service_completed_successfully}
+      fabric-chaincode: {condition: service_started}
+      security-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+  witness:
+    image: legaltechgov/pilot:week9
+    entrypoint: ["python", "/service/witness.py"]
+    user: "0:0"
+    volumes:
+      - ./infrastructure/witness:/service:ro
+      - trust-witness:/tls:ro
+      - witness-data:/witness
+      - identity-witness:/identity:ro
+    depends_on:
+      trust-init: {condition: service_completed_successfully}
+      security-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    networks: [witness-api]
+    healthcheck:
+      test: ["CMD", "python", "/service/healthcheck.py"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+volumes:
+  fabric-package:
+  fabric-network:
+  fabric-orderer-identity:
+  fabric-gateway-identity:
+  fabric-peer0-identity:
+  fabric-peer1-identity:
+  fabric-orderer-data:
+  fabric-peer0-data:
+  fabric-peer1-data:
+  trust-client:
+  trust-gateway:
+  trust-witness:
+  trust-chaincode:
+  witness-data:

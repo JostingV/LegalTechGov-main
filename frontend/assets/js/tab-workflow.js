@@ -589,7 +589,7 @@ function renderTechStrip(j, o, file, security){
 
   // Blockchain: se completa con la evidencia real del panel de evaluación integrada
   const bc=document.getElementById('wf-tech-bc');
-  if(bc) bc.innerHTML = `<p>Las evaluaciones y revisiones se agrupan en lotes Merkle y su raíz se ancla en la red permisionada <b>Hyperledger Besu</b>.</p>
+  if(bc) bc.innerHTML = `<p>Las evaluaciones, documentos observados y revisiones se registran mediante lotes Merkle en <b>Hyperledger Fabric</b>. Los registros anteriores de Besu conservan su verificación.</p>
     <p class="wf-muted" id="wf-tech-bc-state">Evalúe la causa para generar y anclar su evidencia.</p>
     <div class="wf-buttons"><button class="vis-ctrl-btn" onclick="const p=document.getElementById('pilot-panel'); if(p) p.scrollIntoView({behavior:'smooth'})">↑ Ver evidencia y verificar</button></div>`;
 
@@ -674,14 +674,14 @@ function wfRenderAnalisis(j, res, box){
     if(box){ box.style.display='none'; box.innerHTML=''; }
     return;
   }
-  const col = j.errores>0 ? 'var(--bad)' : (j.advertencias>0 ? 'var(--warn)' : 'var(--ok)');
+  const col = j.errores>0 ? 'var(--bad)' : (j.advertencias>0 || j.estado === 'NO_EVALUABLE' ? 'var(--warn)' : 'var(--ok)');
   res.style.setProperty('--accent', col);
   res.innerHTML=`
     <div class="wf-result__head">
-      <span class="wf-chip" style="color:${col}"><span class="wf-dot"></span>Conformidad ${wfEsc(j.conformidad)}%</span>
+      <span class="wf-chip" style="color:${col}"><span class="wf-dot"></span>Cobertura de indicios ${j.conformidad == null ? 'no evaluable' : wfEsc(j.conformidad) + '%'}</span>
       <span class="wf-bad">${wfEsc(j.errores)} error(es)</span>
       <span class="wf-warn">${wfEsc(j.advertencias)} advertencia(s)</span>
-      <span class="wf-ok">${wfEsc(j.cumplidos)} cumplido(s)</span>
+      <span class="wf-ok">${wfEsc(j.cumplidos)} indicio(s) localizado(s)</span>
       <span class="wf-muted">${wfEsc(j.acto?j.acto.nombre:'')} ${j.acto&&j.acto.articulo?'('+wfEsc(j.acto.articulo)+')':''}</span>
     </div>
     <div>${wfEsc(j.dictamen||'')}</div>
@@ -697,7 +697,7 @@ function wfRenderAnalisis(j, res, box){
         <div class="wf-finding__title"><span style="color:${c}">${wfEsc(h.tipo)}</span> · ${wfEsc(h.requisito||'')}
           <span class="wf-muted"> — ${wfEsc(h.articulo||'')} COGEP</span></div>
         <p>${wfEsc(h.detalle||'')}</p>
-        ${h.evidencia?`<p><em>Evidencia: ${wfEsc(h.evidencia)}</em></p>`:''}
+        ${h.evidencia?`<p><em>Evidencia${h.fact ? ' · página ' + wfEsc(h.fact.page) + ' · ' + (h.fact.literal_verified ? 'verificada' : 'no verificada') : ''}: ${wfEsc(h.evidencia)}</em></p>`:''}
         ${h.recomendacion?`<p style="color:${c}">→ ${wfEsc(h.recomendacion)}</p>`:''}
       </div>
     </div>`;

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Workflows y Open Data · LegalTechGov</title>
+  <link rel="stylesheet" href="../assets/css/workflow-operations.css">
+  <script defer src="../assets/js/workflow-operations.js"></script>
+</head>
+<body>
+<header><a href="workflow.html">← Evaluación de causas</a><span>LEGALTECHGOV · PILOTO LOCAL</span></header>
+<main>
+  <div class="intro"><p class="eyebrow">WORKFLOWS + OPEN DATA</p>
+    <h1>De la revisión a los datos abiertos</h1>
+    <p>Agentes especializados preparan evidencia. Las personas revisan los hallazgos y autorizan qué estadísticas se publican.</p>
+    <div id="identity"></div>
+  </div>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <nav aria-label="Secciones"><a href="#catalog">Catálogo público</a><a href="#lots">Lotes de revisión</a><a href="#governance">Preparación y aprobación</a></nav>
+  <section id="catalog"><div class="heading"><div><p class="eyebrow">ACCESO ABIERTO</p><h2>Catálogo de datasets</h2></div><button id="refresh-catalog">Actualizar</button></div>
+    <p>Datos agregados del proceso 141. Se omiten grupos con menos de cinco causas y se redondean los recuentos a múltiplos de cinco. No se publican identidades, textos de expedientes ni estadísticas por juez.</p>
+    <a href="/api/public/opendata/catalog" target="_blank" rel="noopener">Consultar catálogo DCAT en JSON-LD ↗</a>
+    <div id="catalog-items" class="cards"></div>
+  </section>
+  <section id="lots" hidden><div class="heading"><div><p class="eyebrow">CONTROL HUMANO</p><h2>Lotes de revisión</h2></div><button id="refresh-lots">Actualizar</button></div>
+    <p>Solo causas 141 con asignación vigente. Cada caso recibe un identificador aleatorio y una prioridad explicada. Las solicitudes por juez se rechazan y quedan auditadas.</p>
+    <form id="lot-form" class="form-grid">
+      <label>Criterio<select id="lot-kind"><option value="SAMPLE">Muestreo</option><option value="UNIT">Unidad judicial</option><option value="PERIOD">Período de actuaciones</option></select></label>
+      <label id="unit-field" hidden>ID de unidad judicial<input id="lot-unit" maxlength="40"></label>
+      <label id="start-field" hidden>Desde<input id="lot-start" type="date"></label>
+      <label id="end-field" hidden>Hasta<input id="lot-end" type="date"></label>
+      <label>Máximo de causas<input id="lot-size" type="number" min="1" max="200" value="10" required></label>
+      <label>Selección aleatoria (%)<input id="lot-random" type="number" min="10" max="100" value="20" required></label>
+      <label class="wide">Motivo<input id="lot-reason" minlength="5" maxlength="500" required placeholder="Objetivo de esta revisión"></label>
+      <label>Periodicidad (días)<input id="lot-days" type="number" min="1" max="365" value="14" required></label>
+      <div class="actions"><button type="submit">Ejecutar lote</button><button id="schedule-lot" type="button" class="secondary">Programar revisiones</button></div>
+    </form>
+    <div id="lot-items" class="cards"></div><div id="lot-detail"></div>
+    <h3>Mis programaciones</h3><div id="schedule-items"></div>
+  </section>
+  <section id="governance" hidden><div class="heading"><div><p class="eyebrow">PUBLICACIÓN CONTROLADA</p><h2>Preparación y aprobación</h2></div><button id="refresh-candidates">Actualizar</button></div>
+    <p>Solo se incluyen evaluaciones confirmadas por otra persona y que aún no hayan contribuido a una publicación. La aprobación corresponde a un usuario diferente del preparador. Antes de publicar se verifica el anclaje en Blockchain.</p>
+    <button id="prepare" hidden>Preparar dataset de causas confirmadas</button>
+    <div id="candidate-items" class="cards"></div>
+  </section>
+  <footer>Alcance: piloto local COGEP. Los resultados no representan al sistema judicial ni sustituyen una decisión jurídica. Una retirada bloquea nuevas descargas; no recupera copias descargadas.</footer>
+</main>
+</body></html>

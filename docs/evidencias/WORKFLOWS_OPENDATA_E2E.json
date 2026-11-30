@@ -1,0 +1,114 @@
+{
+  "completed": true,
+  "checked_at": "2026-11-25T16:36:52.304880+00:00",
+  "checks": [
+    {
+      "check": "public catalog accessible without credentials",
+      "passed": true
+    },
+    {
+      "check": "catalog has only released metadata",
+      "passed": true
+    },
+    {
+      "check": "public prefix does not allow writes",
+      "passed": true
+    },
+    {
+      "check": "public arbitrary filters rejected",
+      "passed": true
+    },
+    {
+      "check": "private preparation list requires authentication",
+      "passed": true
+    },
+    {
+      "check": "judicial role cannot prepare public data",
+      "passed": true
+    },
+    {
+      "check": "Open Data approver can inspect candidates",
+      "passed": true
+    },
+    {
+      "check": "preparer cannot publish",
+      "passed": true
+    },
+    {
+      "check": "versioned agent contracts available",
+      "passed": true
+    },
+    {
+      "check": "durable queue enforces assigned case",
+      "passed": true
+    },
+    {
+      "check": "durable request accepted with 202",
+      "passed": true
+    },
+    {
+      "check": "API submission idempotent",
+      "passed": true
+    },
+    {
+      "check": "live executor reaches persisted evaluation",
+      "passed": true
+    },
+    {
+      "check": "human authority retained after durable execution",
+      "passed": true
+    },
+    {
+      "check": "durable evaluation exposes XAI and seven-agent trace",
+      "passed": true
+    },
+    {
+      "check": "page reload can recover previous run",
+      "passed": true
+    },
+    {
+      "check": "judicial role cannot request review lots",
+      "passed": true
+    },
+    {
+      "check": "judge filter rejected judge",
+      "passed": true
+    },
+    {
+      "check": "judge filter rejected group_by",
+      "passed": true
+    },
+    {
+      "check": "no judge aggregates available",
+      "passed": true
+    },
+    {
+      "check": "authorized neutral lot accepted",
+      "passed": true
+    },
+    {
+      "check": "lot list does not expose stable case references",
+      "passed": true
+    },
+    {
+      "check": "case opening reauthorizes and resolves opaque item",
+      "passed": true
+    },
+    {
+      "check": "accepted and rejected lot requests audited",
+      "passed": true
+    },
+    {
+      "check": "unknown public dataset does not disclose private data",
+      "passed": true
+    }
+  ],
+  "total": 25,
+  "passed": 25,
+  "timings": {
+    "enqueue_ms": 203.24,
+    "workflow_end_to_end_ms": 2623.44
+  },
+  "scope": "LOCAL_HTTPS_KEYCLOAK_POSTGRES_FABRIC",
+  "real_cases_published": false
+}

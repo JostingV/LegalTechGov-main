@@ -1,0 +1,1 @@
+{"name":"legaltech-audit-anchor","version":"2.0.0","private":true,"dependencies":{"fabric-shim":"2.5.8"},"scripts":{"test":"node --test anchor.test.js"}}

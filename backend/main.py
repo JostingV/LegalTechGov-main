@@ -31,7 +31,8 @@ from integration import (
 )
 from pilot import api as pilot_api
 from pilot.config import get_settings as pilot_settings
-from pilot.expediente.source import sanitize_case
+from pilot.expediente.source import sanitize_case, ordered_activities
+from pilot.workflow.mapping import match_activity
 from pilot.security.authz import principal_of
 from pilot.security.gateway import legacy_case_allowed
 from pilot.workflow import ports as workflow_ports
@@ -1152,7 +1153,7 @@ def load_kb():
 
 def _parse_dt_str(s):
     s = str(s or "").strip()
-    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try: return datetime.strptime(s[:26], fmt)
         except ValueError: continue
     return None
@@ -1202,12 +1203,7 @@ def business_days(d1: datetime, d2: datetime) -> int:
     return days
 
 def _match_acto(kb, nombre, tipo=""):
-    txt = f"{nombre or ''} {tipo or ''}".upper()
-    for acto in kb.get("actos", []):
-        for kw in acto.get("keywords", []):
-            if kw.upper() in txt:
-                return acto
-    return None
+    return match_activity(kb.get("actos", []), nombre, tipo)["act"]
 
 def _detect_procedimiento(kb, data):
     flujo = _causa_flujo(data)
@@ -1254,11 +1250,11 @@ def razonar_expediente(data):
     proc = _detect_procedimiento(kb, data)
 
     acts = data.get("actividades") or []
-    ordered = sorted(acts, key=lambda a: str(a.get("FechaProvidencia") or ""))
+    ordered = ordered_activities(data)
 
     # primera ocurrencia de cada acto procesal
     primera, pasos_eval = {}, []
-    for a in ordered:
+    for seq, a in enumerate(ordered, 1):
         acto = _match_acto(kb, a.get("NombreProvidencia"), a.get("TipoProvidencia"))
         fecha = _parse_dt_str(a.get("FechaProvidencia"))
         node  = _grafo_node(a.get("IdGrafoFlujoEstructura"))
@@ -1267,21 +1263,30 @@ def razonar_expediente(data):
                            "juez": a.get("Login") or ""})
         if acto and fecha and acto["id"] not in primera:
             primera[acto["id"]] = {"fecha": fecha, "node": node, "juez": a.get("Login") or "",
-                                   "actividad": a.get("NombreProvidencia")}
+                                   "actividad": a.get("NombreProvidencia"), "seq": seq}
     # fallback: recepción = FechaIngreso de la cabecera
     fi = _parse_dt_str((data.get("cabecera") or {}).get("FechaIngreso"))
     if "act_recepcion" not in primera and fi:
-        primera["act_recepcion"] = {"fecha": fi, "node": None, "juez": "", "actividad": "Ingreso de la causa"}
+        primera["act_recepcion"] = {"fecha": fi, "node": None, "juez": "", "actividad": "Ingreso de la causa", "seq": None}
 
     resultados, node_alerts = [], {}
     for regla in kb.get("reglas", []):
         if proc.get("id") not in regla.get("procedimientos", []): continue
         d, h = primera.get(regla["acto_desde"]), primera.get(regla["acto_hasta"])
+        source_facts = {
+            side: ({"seq": event.get("seq"), "date": event["fecha"].isoformat(),
+                    "activity": event["actividad"], "act_id": act_id,
+                    "source": "SATJE" if event.get("seq") else "SATJE#cabecera.FechaIngreso"} if event else None)
+            for side, event, act_id in (("from", d, regla["acto_desde"]), ("to", h, regla["acto_hasta"]))
+        }
         if not d or not h or h["fecha"] <= d["fecha"]:
             resultados.append({"regla": regla["id"], "nombre": regla["nombre"], "articulo": regla["articulo"],
                                "estado": "NO_EVALUABLE", "termino_dias": regla["termino_dias"],
                                "dias": None, "exceso": 0, "indicador": regla.get("indicador", False),
-                               "dictamen": "No constan en el expediente ambos actos procesales necesarios para evaluar este término."})
+                               "acto_desde": regla["acto_desde"], "acto_hasta": regla["acto_hasta"],
+                               "source_facts": source_facts,
+                               "not_evaluable_reason": "MISSING_EVENTS" if not d or not h else "INVALID_CHRONOLOGY",
+                               "dictamen": "Faltan actos procesales o sus fechas no están en orden cronológico."})
             continue
         regla  = _regla_efectiva(regla, h["fecha"])   # M3: versión de la regla vigente a la fecha del acto
         dias   = business_days(d["fecha"], h["fecha"])
@@ -1290,6 +1295,8 @@ def razonar_expediente(data):
                "estado": estado, "dias": dias, "termino_dias": regla["termino_dias"],
                "exceso": max(0, dias - regla["termino_dias"]),
                "indicador": regla.get("indicador", False),
+               "source_facts": source_facts, "thresholds": dict(umbrales),
+               "effective_rule": {k: regla.get(k) for k in ("id", "articulo", "texto_norma", "termino_dias", "_version_vigente_desde")},
                "acto_desde": regla["acto_desde"], "acto_hasta": regla["acto_hasta"],
                "desde_fecha": d["fecha"].strftime("%Y-%m-%d"), "hasta_fecha": h["fecha"].strftime("%Y-%m-%d"),
                "actividad": h["actividad"], "nodeId": h["node"], "juez": h["juez"],
@@ -1325,12 +1332,13 @@ def razonar_expediente(data):
                 "evaluadas": len(evaluadas), "cumple": sum(1 for r in evaluadas if r["estado"]=="CUMPLE"),
                 "alertas": n_ale, "incumplimientos": n_inc,
                 "resultados": resultados, "node_alerts": node_alerts,
-                "motor": "Razonador simbólico COGEP v1.1 — determinista y explicable (cogep_kb.json)",
+                "motor": "Razonador simbólico COGEP v1.2 — determinista y explicable (cogep_kb.json)",
                 "kb_hash": file_hash(KB_PATH)}
     response["xai"] = build_xai_envelope(
         response,
         input_payload={"juicio": data.get("juicio"), "cabecera": data.get("cabecera"), "actividades": acts},
         knowledge_hash=response["kb_hash"],
+        engine_version=workflow_ports.PORTS.engine_version,
     )
     return response
 
@@ -1389,7 +1397,12 @@ def get_cogep_juicio(file: str = ""):
         return {"error": f"JSON error: {e}"}
     label, _ = _causa_label(data, name)
     data["label"] = label
-    return razonar_expediente(data)
+    from pilot.workflow.agents import EvaluationContext
+    from pilot.workflow.orchestrator import run_pipeline
+    ctx = EvaluationContext(case_ref="legacy-read-only", process_code=_causa_flujo(data) or "", raw_case=data)
+    run_pipeline(ctx)
+    return {**ctx.engine_result, "xai": ctx.xai, "persistence": "NOT_PERSISTED",
+            "evaluation_endpoint": "/api/v1/workflow-evaluations"}
 
 
 # ─── Juicio de valor sobre PDF de una actuación ──────────────────────────────
@@ -1456,233 +1469,48 @@ def _doc_to_text(filename: str, raw: bytes) -> str:
     return raw.decode("utf-8", errors="ignore")
 
 from fastapi import UploadFile, File as FFile
+from starlette.concurrency import run_in_threadpool
 
-@app.post("/api/cogep/juicio-pdf", summary="Juicio de valor IA sobre el PDF de una actuación", tags=["COGEP IA"])
-async def post_cogep_juicio_pdf(file: UploadFile = FFile(...)):
-    """
-    Recibe el PDF (o .txt) del contenido de una actividad procesal, identifica el acto,
-    extrae las fechas y dictamina contra los términos del COGEP (razonador simbólico).
-    """
+def _analyze_uploaded_evidence(raw, filename, acto="", expediente=""):
+    from pilot.xai.document_analysis import analyze_upload
+    from pilot.xai.legal_index import get_index
     kb = load_kb()
-    if "error" in kb: return kb
+    if "error" in kb:
+        return kb
+    number = "".join(ch for ch in Path(expediente).stem if ch.isdigit())
+    try:
+        return analyze_upload(raw, filename, acts=kb.get("actos", []),
+                              index=get_index(_LAW_PDF) if _LAW_PDF else None,
+                              case_number=number, act_id=acto)
+    except Exception:
+        log.exception("fallo de extracción documental")
+        return {"estado": "NO_EVALUABLE", "error": "No se pudo leer el documento; requiere revisión manual."}
+
+
+@app.post("/api/cogep/juicio-pdf", summary="Evidencia explicable de una actuación (PDF/TXT)", tags=["COGEP IA"])
+async def post_cogep_juicio_pdf(file: UploadFile = FFile(...)):
     raw = await _read_upload(file)
     if raw is None:
         return JSONResponse(status_code=413, content={"error": "archivo_demasiado_grande"})
-    text = _doc_to_text(file.filename or "", raw)
-    if not text.strip():
-        return {"error": "El documento no contiene texto extraíble (¿PDF escaneado sin OCR?). Para PDFs complejos instale pypdf y reconstruya la imagen."}
+    result = await run_in_threadpool(_analyze_uploaded_evidence, raw, file.filename or "document.txt")
+    # Compatibilidad de los nombres de campos de la vista documental anterior.
+    act = result.get("acto") or {}
+    return {**result, "acto_id": act.get("id"), "articulo_acto": act.get("articulo"),
+            "fechas_detectadas": result.get("fechas", []), "juez_detectado": None}
 
-    up   = text.upper()
-    acto = _match_acto(kb, up, "")
-    fechas = _extract_dates(text)
-    juez = ""
-    import re as _re
-    mj = _re.search(r"(?:JUEZA?|JUZGADORA?)[:\s]+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ]+){1,3})", text)
-    if mj: juez = mj[1].strip()
-
-    hallazgos = {"acto_detectado": acto["nombre"] if acto else None,
-                 "acto_id": acto["id"] if acto else None,
-                 "articulo_acto": acto.get("articulo") if acto else None,
-                 "fechas_detectadas": [d.strftime("%Y-%m-%d") for d in fechas],
-                 "juez_detectado": juez or None,
-                 "caracteres_analizados": len(text)}
-
-    if not acto:
-        return {**hallazgos, "estado": "NO_EVALUABLE",
-                "dictamen": ("El razonador no pudo asociar el documento a un acto procesal de la ontología COGEP. "
-                             "Verifique que el PDF corresponda a una providencia (calificación, citación, contestación, "
-                             "audiencia, sentencia, apelación, ejecución).")}
-
-    reglas = [r for r in kb.get("reglas", []) if r["acto_hasta"] == acto["id"]]
-    if not reglas or len(fechas) < 2:
-        return {**hallazgos, "estado": "INFORMATIVO",
-                "dictamen": (f"Acto identificado: {acto['nombre']} ({acto.get('articulo','')}). "
-                             + ("No existe término COGEP parametrizado para este acto. " if not reglas else
-                                "Se requieren al menos dos fechas en el documento (acto de referencia y actuación) para computar el término. ")
-                             + "Dictamen de fondo no emitido.")}
-
-    regla = reglas[0]
-    d1, d2 = fechas[0], fechas[-1]
-    dias = business_days(d1, d2)
-    estado = _verdict(dias, regla["termino_dias"], kb.get("umbrales", {}))
-    return {**hallazgos, "estado": estado, "regla": regla["id"], "articulo": regla["articulo"],
-            "dias": dias, "termino_dias": regla["termino_dias"], "exceso": max(0, dias - regla["termino_dias"]),
-            "dictamen": _dictamen_regla(regla, estado, dias, d1, d2, juez),
-            "motor": "Razonador simbólico COGEP v1.0 — análisis documental"}
-
-
-# ─── AGENTE DE ANÁLISIS DE ACTUACIONES: errores jurídicos en el documento ────
-def _snippet(text, kws, width=90):
-    """Devuelve un fragmento del documento alrededor de la primera keyword hallada."""
-    nt = _norm_txt(text)
-    for k in kws:
-        i = nt.find(_norm_txt(k))
-        if i >= 0:
-            a, b = max(0, i - 20), min(len(text), i + width)
-            return "…" + text[a:b].replace("\n", " ").strip() + "…"
-    return ""
-
-def analizar_actuacion(text: str, acto_id: str = "", expediente: str = ""):
-    """
-    Agente documental del razonador COGEP:
-      1. identifica (o valida) el acto procesal del documento,
-      2. verifica los requisitos legales del acto (ontología cogep_kb.json),
-      3. controla elementos formales genéricos (fechas, juzgador, nro. de causa),
-      4. evalúa el término legal si hay fechas computables,
-      5. emite hallazgos tipificados (ERROR | ADVERTENCIA | CUMPLE) con artículo y evidencia.
-    """
-    kb = load_kb()
-    if "error" in kb: return kb
-    nt = _norm_txt(text)
-    actos = {a["id"]: a for a in kb.get("actos", [])}
-
-    detectado = _match_acto(kb, text.upper(), "")
-    acto = actos.get(acto_id) or detectado
-    hallazgos = []
-
-    if not acto:
-        return {"estado": "NO_EVALUABLE", "hallazgos": [],
-                "dictamen": ("El agente no pudo asociar el documento a ningún acto procesal de la ontología COGEP. "
-                             "Seleccione el acto manualmente o verifique que el PDF contenga texto extraíble.")}
-
-    # 0) correspondencia acto seleccionado vs detectado
-    if acto_id and detectado and detectado["id"] != acto_id:
-        hallazgos.append({"tipo": "ADVERTENCIA", "articulo": detectado.get("articulo", ""),
-                          "requisito": "Correspondencia del documento",
-                          "detalle": f"Usted seleccionó «{acto['nombre']}», pero el texto sugiere «{detectado['nombre']}». El análisis se hace sobre el acto seleccionado.",
-                          "evidencia": "", "recomendacion": "Confirme que el PDF corresponde a la actividad elegida."})
-
-    # 1) elementos formales genéricos
-    import re as _re
-    fechas = _extract_dates(text)
-    mj = _re.search(r"(?:JUEZA?|JUZGADORA?|DRA?\.)[:\s]+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚÑáéíóúñ]+){1,3})", text)
-    juez = mj[1].strip() if mj else ""
-    mc = _re.search(r"\b(\d{5}[-\s]?\d{4}[-\s]?\d{5}|\d{14,17})\b", text)
-    causa_doc = (mc[1].replace("-", "").replace(" ", "") if mc else "")
-
-    if fechas:
-        hallazgos.append({"tipo": "CUMPLE", "articulo": "Art. 90.2", "requisito": "Fecha del pronunciamiento",
-                          "detalle": f"Fecha(s) identificada(s): {', '.join(d.strftime('%d-%m-%Y') for d in fechas[:4])}.",
-                          "evidencia": "", "recomendacion": ""})
-    else:
-        hallazgos.append({"tipo": "ERROR", "articulo": "Art. 90.2", "requisito": "Fecha del pronunciamiento",
-                          "detalle": "No se identificó ninguna fecha en el documento; todo pronunciamiento escrito debe contener la fecha de expedición.",
-                          "evidencia": "", "recomendacion": "Verifique que el documento esté completo y sea legible."})
-    hallazgos.append({"tipo": "CUMPLE" if juez else "ADVERTENCIA", "articulo": "Art. 90.1 / 95.1",
-                      "requisito": "Identificación del juzgador",
-                      "detalle": (f"Juzgador identificado: {juez}." if juez else "No se identificó al juzgador responsable en el texto."),
-                      "evidencia": "", "recomendacion": "" if juez else "El pronunciamiento debe identificar a quien lo expide."})
-    if expediente:
-        exp_num = "".join(ch for ch in Path(expediente).stem if ch.isdigit())
-        if causa_doc and exp_num and causa_doc != exp_num:
-            hallazgos.append({"tipo": "ERROR", "articulo": "—", "requisito": "Identidad de la causa",
-                              "detalle": f"El documento refiere la causa {causa_doc}, pero la causa cargada es {exp_num}: posible documento de otro proceso.",
-                              "evidencia": "", "recomendacion": "Verifique el expediente correcto."})
-        elif causa_doc:
-            hallazgos.append({"tipo": "CUMPLE", "articulo": "—", "requisito": "Identidad de la causa",
-                              "detalle": f"Número de causa del documento coincide: {causa_doc}.", "evidencia": "", "recomendacion": ""})
-
-    # 2) requisitos legales específicos del acto (ontología)
-    for req in acto.get("requisitos", []):
-        kws = req.get("evidencia_any", [])
-        ok = any(_norm_txt(k) in nt for k in kws)
-        hallazgos.append({
-            "tipo": "CUMPLE" if ok else req.get("severidad", "ADVERTENCIA"),
-            "articulo": req.get("articulo", ""),
-            "requisito": req.get("descripcion", req.get("id")),
-            "detalle": ("Se encontró evidencia del cumplimiento en el documento." if ok else
-                        f"No se encontró evidencia de este requisito en el documento ({req.get('articulo','')})."),
-            "evidencia": _snippet(text, kws) if ok else "",
-            "recomendacion": "" if ok else req.get("recomendacion", ""),
-        })
-
-    # 3) término legal (si hay al menos dos fechas)
-    termino = None
-    reglas = [r for r in kb.get("reglas", []) if r["acto_hasta"] == acto["id"]]
-    if reglas and len(fechas) >= 2:
-        regla = reglas[0]
-        dias = business_days(fechas[0], fechas[-1])
-        estado_t = _verdict(dias, regla["termino_dias"], kb.get("umbrales", {}))
-        termino = {"regla": regla["id"], "articulo": regla["articulo"], "dias": dias,
-                   "termino_dias": regla["termino_dias"], "estado": estado_t,
-                   "exceso": max(0, dias - regla["termino_dias"])}
-        hallazgos.append({"tipo": "CUMPLE" if estado_t == "CUMPLE" else ("ADVERTENCIA" if estado_t == "ALERTA" else "ERROR"),
-                          "articulo": regla["articulo"], "requisito": f"Término legal — {regla['nombre']}",
-                          "detalle": _dictamen_regla(regla, estado_t, dias, fechas[0], fechas[-1], juez),
-                          "evidencia": "", "recomendacion": ""})
-
-    # 4) dictamen global
-    errores = sum(1 for h in hallazgos if h["tipo"] == "ERROR")
-    advert  = sum(1 for h in hallazgos if h["tipo"] == "ADVERTENCIA")
-    cumple  = sum(1 for h in hallazgos if h["tipo"] == "CUMPLE")
-    evaluables = errores + advert + cumple
-    conformidad = round(100 * cumple / max(1, evaluables), 1)
-    nulidad = any(h["tipo"] == "ERROR" and "89" in h["articulo"] for h in hallazgos)
-
-    if errores == 0 and advert == 0:
-        dictamen = (f"La actuación «{acto['nombre']}» satisface los {cumple} controles del razonador "
-                    f"({acto.get('articulo','')} COGEP): no se identificaron errores jurídicos en el documento.")
-    elif errores == 0:
-        dictamen = (f"La actuación «{acto['nombre']}» es sustancialmente conforme ({conformidad}%), con {advert} "
-                    f"observación(es) de forma que se recomienda subsanar.")
-    else:
-        dictamen = (f"La actuación «{acto['nombre']}» presenta {errores} posible(s) ERROR(es) jurídico(s) y {advert} "
-                    f"advertencia(s) — conformidad {conformidad}%. "
-                    + ("ATENCIÓN: la omisión de motivación acarrea NULIDAD (Art. 89 COGEP). " if nulidad else "")
-                    + "Revise los hallazgos: cada uno cita el artículo del COGEP aplicable.")
-
-    response = {"estado": "ANALIZADO",
-                "acto": {"id": acto["id"], "nombre": acto["nombre"], "articulo": acto.get("articulo", "")},
-                "acto_detectado": detectado["nombre"] if detectado else None,
-                "juez": juez or None, "causa_documento": causa_doc or None,
-                "fechas": [d.strftime("%Y-%m-%d") for d in fechas],
-                "termino": termino,
-                "conformidad": conformidad, "errores": errores, "advertencias": advert, "cumplidos": cumple,
-                "hallazgos": hallazgos, "dictamen": dictamen,
-                "motor": "Agente documental COGEP v1.1 — evidencia + reglas deterministas",
-                "caracteres_analizados": len(text)}
-    response["xai"] = {
-        "type": "EVIDENCE_BASED_RULE_CHECK",
-        "deterministic": True,
-        "decision_authority": "HUMAN_ONLY",
-        "input_hash": sha256_hex(text),
-        "knowledge_hash": file_hash(KB_PATH),
-        "evidence_count": sum(1 for item in hallazgos if item.get("evidencia")),
-        "trace": [{
-            "requirement": item.get("requisito"),
-            "legal_basis": item.get("articulo"),
-            "status": item.get("tipo"),
-            "evidence": item.get("evidencia"),
-            "explanation": item.get("detalle"),
-        } for item in hallazgos],
-        "human_review_required": bool(errores or advert),
-    }
-    return response
 
 from fastapi import Form
 
-@app.post("/api/cogep/analisis", summary="Análisis IA de una actuación judicial (PDF/TXT): errores jurídicos", tags=["COGEP IA"])
+
+@app.post("/api/cogep/analisis", summary="Indicios documentales con página y fragmento verificables", tags=["COGEP IA"])
 async def post_cogep_analisis(request: Request, file: UploadFile = FFile(...), acto: str = Form(""), expediente: str = Form("")):
-    """
-    Recibe el documento de una actividad procesal + el acto seleccionado por el usuario.
-    El agente lee el PDF, valida los requisitos legales del acto contra la ontología
-    COGEP y devuelve los hallazgos (errores/advertencias) con artículo y evidencia.
-    """
     denied = _ensure_case_access(request, expediente)
     if denied is not None:
         return denied
     raw = await _read_upload(file)
     if raw is None:
         return JSONResponse(status_code=413, content={"error": "archivo_demasiado_grande"})
-    text = _doc_to_text(file.filename or "", raw)
-    if not text.strip():
-        return {"error": ("El documento no contiene texto extraíble. Si es un PDF escaneado se requiere OCR; "
-                          "si es un PDF con fuentes especiales, instale pypdf (requirements.txt) y reconstruya la imagen.")}
-    try:
-        return analizar_actuacion(text, acto_id=acto, expediente=expediente)
-    except Exception:
-        log.exception("fallo del agente de análisis documental")
-        return {"error": "El agente de análisis no pudo procesar el documento."}
+    return await run_in_threadpool(_analyze_uploaded_evidence, raw, file.filename or "document.txt", acto, expediente)
 
 
 # ─── BLOCKCHAIN: evidencia local + contrato de anclaje inmutable ─────────────
@@ -4024,10 +3852,15 @@ def get_muestra():
 # ── Raíz de composición del piloto (módulo 06) ─────────────────────────────
 # El motor de reglas COGEP existente se conecta como adaptador del puerto del
 # orquestador; el piloto instala su gateway Zero Trust, la API v1 y el BFF OIDC.
+_LAW_PDF = next(iter(sorted((DATA_DIR / "law").glob("*COGEP*.pdf"))), None) if (DATA_DIR / "law").exists() else None
 workflow_ports.configure(
     rule_engine=razonar_expediente,
     knowledge_loader=load_kb,
     knowledge_files=[KB_PATH, FERIADOS_PATH, ADAPT_CFG_PATH],
+    business_days=business_days,
+    holidays=_feriados_set,
+    legal_source=_LAW_PDF,
+    cases_dir=EXP_DIR,
 )
 pilot_api.install(app)
 

@@ -1,20 +1,22 @@
 # Semana 9 — Integración de los módulos (Plan TIC)
 
+> Actualización 2026-11-25: consultar [Zero Trust](ZERO_TRUST_IMPLEMENTACION.md) y [ADR-017](adr/ADR-017-zero-trust-piloto-local.md) para el despliegue vigente. El portal usa `https://localhost:8443`, Keycloak `https://localhost:8444` y las contraseñas de demostración se generan en `storage/security/demo-users.json` (privado, fuera de Git). Las cifras y limitaciones de la semana 9 que aparecen abajo describen el hito original; la evidencia actual está en `docs/evidencias/ZERO_TRUST_VALIDACION.json`.
+
 **Resultado esperado del Plan:** sistema piloto integrado.
-**Decisión arquitectónica:** [ADR-015](adr/ADR-015-arquitectura-del-piloto.md).
+**Decisión arquitectónica:** [ADR-015](adr/ADR-015-arquitectura-del-piloto.md), actualizada para Blockchain por [ADR-016](adr/ADR-016-blockchain-fabric-piloto.md).
 
 ## 1. Qué se integró
 
 | Capacidad del Plan | Implementación | Dónde |
 |---|---|---|
 | Zero Trust | Keycloak OIDC (Authorization Code + PKCE, RS256/JWKS) mediante un BFF: el navegador nunca recibe tokens. Denegación por defecto en `/api/*`. Autorización por rol y por **causa asignada**. Separación de funciones. CSRF por origen. Auditoría hash-encadenada | `backend/pilot/security/`, `infrastructure/keycloak/` |
-| Workflows multiagente | Orquestador determinista con 5 agentes de pasos fijos: ingesta → mapeo de actos → reglas COGEP → explicación XAI → registro de integridad. Revisión humana obligatoria ante alertas | `backend/pilot/workflow/` |
+| Workflows multiagente | Orquestador determinista con 7 agentes de pasos fijos, incluida evidencia documental y recuperación normativa. Revisión humana obligatoria ante alertas | `backend/pilot/workflow/` |
 | XAI | Cada resultado incluye regla, norma, hechos, cálculo y referencias a las actuaciones, más hashes de entrada y de conocimiento. Mismo input y conocimiento ⇒ mismo `result_hash` | `backend/pilot/workflow/agents.py` |
-| Blockchain | Registro off-chain con sal, lotes Merkle (RFC 6962) y anclaje de la raíz en **Hyperledger Besu (QBFT)** mediante el contrato `AuditAnchor`. La verificación se hace contra la raíz leída **de la cadena**. Si la red cae, el lote queda `ANCHOR_PENDING` y se reintenta | `backend/pilot/integrity/`, `infrastructure/besu/` |
+| Blockchain | Registros JCS con sal de 32 bytes, lotes y pruebas Merkle persistidos; nuevos anclajes en **Fabric**, dos pares y un orderer Raft, Gateway Java y testigo HTTPS local. Verificación contra la cadena, reintentos, supresión autorizada y compatibilidad con Besu histórico. Alcance y aceptación externa en [BLOCKCHAIN_IMPLEMENTACION.md](BLOCKCHAIN_IMPLEMENTACION.md) | `backend/pilot/integrity/`, `infrastructure/fabric/`, `infrastructure/witness/` |
 | Expediente (capa anticorrupción) | Lectura de solo lectura, seudónimo HMAC de la causa, eliminación de `Login` y huella Merkle de las actuaciones para detectar alteraciones | `backend/pilot/expediente/` |
-| Contenedores | 5 contenedores: `app`, `worker`, `postgres`, `keycloak` y `besu`. La imagen no corre como root, no incluye Node.js y su sistema de archivos es de solo lectura | `docker-compose.yml`, `backend/Dockerfile` |
+| Contenedores | Aplicación, trabajador, PostgreSQL, Keycloak, Besu histórico y plataforma Fabric/testigo. La aplicación Python corre sin privilegios; Java y Node se ejecutan en servicios separados | `docker-compose.yml`, `compose.blockchain.yml`, `backend/Dockerfile` |
 | Open Data | Sigue la vista pseudonimizada heredada. **El catálogo DCAT y la aprobación humana quedan para la semana 10** | — |
-| IA RAG/PLN | **Semana 10:** recuperación de artículos del COGEP y extracción con cita | — |
+| IA RAG/PLN y XAI | Recuperación de artículos del COGEP (BM25), extracción documental con página y fragmento verificados, explicación por regla con contrafactual y confianza. Ver [XAI_IMPLEMENTACION.md](XAI_IMPLEMENTACION.md) | `backend/pilot/xai/` |
 
 ## 2. Cómo ejecutar
 
@@ -36,6 +38,8 @@ docker compose up -d --build
 | `auditor.demo` | security-auditor | Leer y verificar la auditoría; verificar y anclar evidencia |
 
 ## 3. Evidencia de pruebas
+
+**Actualización Blockchain del 2026-11-24:** la batería reproducible es `python backend/tests/run_blockchain_acceptance.py`. Sus resultados y mediciones están en [evidencias/BLOCKCHAIN_VALIDACION.json](evidencias/BLOCKCHAIN_VALIDACION.json). Incluye la caída y recuperación de Fabric y del testigo, pruebas de ambos pares, permisos y supresión sintética. La evidencia de noviembre 16 que sigue corresponde al estado inicial del piloto.
 
 ```powershell
 # Unitarias (19): Merkle, política, saneamiento, orquestador
@@ -60,6 +64,6 @@ Resultado obtenido el 2026-11-16: **19/19** unitarias y **33/33** de punta a pun
 
 ## 5. Pendiente (semanas 10–12)
 
-- **Semana 10:** RAG con los artículos del COGEP; catálogo DCAT con aprobación humana; casos de uso funcionales documentados; dataset sintético para el repositorio.
-- **Semana 11:** ZAP baseline, Bandit, pip-audit, Trivy; pruebas de rendimiento (p95); pruebas de caída (Besu detenido → `ANCHOR_PENDING` → recuperación); gold standard con un experto.
+- **Semana 10:** catálogo DCAT con aprobación humana; casos de uso funcionales documentados; dataset sintético para el repositorio. La recuperación normativa BM25 ya está integrada en XAI.
+- **Semana 11:** ZAP baseline, Bandit, pip-audit, Trivy; ampliar las mediciones de carga; gold standard con un experto. La prueba local de caída y recuperación de Fabric/testigo y una muestra pequeña de tiempos ya tienen ejecución reproducible.
 - **Semana 12:** correcciones, documentación final y ensayo de la demostración.

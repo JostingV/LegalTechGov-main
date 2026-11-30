@@ -19,14 +19,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 
 from integration import canonical_json
 
 from ..config import get_settings
-from ..db import case_assignments, case_index
+from ..db import case_assignments, case_index, suppression_marks
 from ..errors import PilotError
 from ..integrity.merkle import leaf_hash, merkle_root
 
@@ -132,6 +132,9 @@ class CaseRepository:
                 "action_type": str(header.get("Tipo Accion") or ""),
                 "activity_count": len(data.get("actividades") or []),
             }
+            conn.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:s,0))'),{'s':row['case_ref']})
+            if conn.execute(select(suppression_marks.c.subject_ref).where(suppression_marks.c.subject_ref==row['case_ref'])).first():
+                continue
             stmt = pg_insert(case_index).values(**row)
             stmt = stmt.on_conflict_do_update(index_elements=[case_index.c.case_ref], set_=row)
             conn.execute(stmt)
@@ -166,10 +169,11 @@ class CaseRepository:
         return self._entry(row) if row else None
 
     def list_assigned(self, conn: Connection, subject: str) -> list[CaseEntry]:
+        from .assignments import fresh_assignment
         rows = conn.execute(
             select(case_index)
             .join(case_assignments, case_assignments.c.case_ref == case_index.c.case_ref)
-            .where(case_assignments.c.subject == subject)
+            .where(case_assignments.c.subject == subject,fresh_assignment())
             .order_by(case_index.c.process_code, case_index.c.case_number)
         ).all()
         return [self._entry(row) for row in rows]

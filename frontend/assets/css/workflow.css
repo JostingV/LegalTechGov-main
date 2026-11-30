@@ -247,6 +247,61 @@ html[data-theme="light"] body[data-page="workflow"] { --t3: #4f6185; --ok:#0f9d6
 .review-buttons .vis-ctrl-btn { justify-content: center; }
 .review-item { font-size: var(--fs-body); color: var(--t2); line-height: 1.5; }
 
+
+/* ── Explicabilidad (XAI) ───────────────────────────────────────── */
+.xai-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.xai-metrics div { border: 1px solid var(--bdr); border-radius: 10px; padding: 10px 12px; background: var(--bg1); display: flex; flex-direction: column; gap: 2px; }
+.xai-metrics b { font-family: var(--font-display); font-size: 22px; line-height: 1.1; color: var(--t1); }
+.xai-metrics b small { font-size: var(--fs-small); color: var(--t3); font-weight: 600; }
+.xai-metrics span { font-size: var(--fs-small); color: var(--t3); line-height: 1.35; }
+.xai-rules { display: flex; flex-direction: column; gap: 10px; }
+.xai-rule > summary { list-style: none; }
+.xai-rule > summary::-webkit-details-marker { display: none; }
+.xai-rule > summary::after { content: "▾"; color: var(--t3); font-size: var(--fs-body); transition: transform .2s; }
+.xai-rule[open] > summary::after { transform: rotate(180deg); }
+.xai-rule > summary.wf-rule { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.xai-rule__chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.xai-detail {
+  margin: 8px 0 4px; padding: 16px; border: 1px solid var(--bdr2); border-radius: 12px;
+  background: var(--bg1); color: var(--t2); display: flex; flex-direction: column; gap: 14px; font-size: var(--fs-body);
+}
+.xai-detail__cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.xai-detail__cols > section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.xai-detail__foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.xai-detail .wf-subtitle { margin: 4px 0 0; }
+.xai-detail .wf-callout { font-size: var(--fs-body); }
+.xai-norm { display: flex; flex-direction: column; gap: 6px; }
+.xai-norm__head { font-size: var(--fs-body); color: var(--t1); }
+.xai-quote {
+  margin: 0; padding: 10px 14px; border-left: 3px solid var(--cyan); border-radius: 0 8px 8px 0;
+  background: var(--card-bg); font-size: var(--fs-body); line-height: 1.6; color: var(--t1);
+  overflow-wrap: anywhere; white-space: pre-line;
+}
+.xai-quote mark { background: rgba(255, 201, 71, .35); color: inherit; border-radius: 3px; padding: 0 2px; }
+.xai-evidence { display: flex; flex-direction: column; gap: 6px; }
+.xai-evidence__head { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: var(--fs-small); color: var(--t2); }
+.xai-evidence__head b { color: var(--t1); font-size: var(--fs-body); }
+.xai-term {
+  display: inline-block; margin: 2px 2px 0 0; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--bdr2);
+  font-family: var(--font-mono); font-size: var(--fs-label); color: var(--t2); background: var(--card-bg);
+}
+.xai-term.wf-ok { color: var(--ok); border-color: currentColor; }
+.xai-term.wf-bad { color: var(--bad); border-color: currentColor; }
+.xai-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-body); color: var(--t2); line-height: 1.5; }
+.xai-narrative { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-body); color: var(--t1); line-height: 1.6; }
+.xai-ref { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--t3); }
+.xai-docs { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+.xai-doc { border: 1px solid var(--bdr); border-radius: 10px; padding: 14px; background: var(--bg1); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.xai-doc__head { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-small); }
+.xai-doc__head b { font-size: var(--fs-body); color: var(--t1); overflow-wrap: anywhere; }
+.xai-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
+.xai-search input {
+  width: 100%; min-height: 38px; padding: 8px 12px; font-size: var(--fs-body); color: var(--t1);
+  background: var(--bg1); border: 1px solid var(--bdr2); border-radius: 8px;
+}
+#pilot-legal-results { padding-left: 0; margin-top: 4px; }
+.agent-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
 /* ── Tecnologías integradas (4 tarjetas iguales) ────────────────── */
 .wf-tech-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--wf-gap); align-items: stretch; }
 .wf-tech-grid > .panel { display: flex; flex-direction: column; margin: 0 !important; }
@@ -280,10 +335,11 @@ html[data-theme="light"] body[data-page="workflow"] { --t3: #4f6185; --ok:#0f9d6
 /* ── Adaptación a pantallas estrechas ───────────────────────────── */
 @media (max-width: 1280px) {
   .wf-tech-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .xai-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .agent-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 980px) {
-  .pilot-cols, .wf-health { grid-template-columns: minmax(0, 1fr); }
+  .pilot-cols, .wf-health, .xai-detail__cols, .xai-detail__foot { grid-template-columns: minmax(0, 1fr); }
   .wf-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: none; }
   .wf-toolbar__group + .wf-toolbar__group { padding-left: 0; margin-left: 0; border-left: 0; }
   .wf-toolbar { gap: 10px 16px; }
@@ -300,7 +356,9 @@ html[data-theme="light"] body[data-page="workflow"] { --t3: #4f6185; --ok:#0f9d6
   .wf-session > .vis-ctrl-btn, .wf-session > a { grid-column: 1 / -1; justify-self: start; }
   .review-buttons { grid-template-columns: minmax(0, 1fr); }
   .wf-rule { grid-template-columns: auto minmax(0, 1fr); }
-  .wf-rule > .wf-chip { grid-column: 2; justify-self: start; white-space: normal; }
+  .wf-rule > .wf-chip, .xai-rule__chips { grid-column: 2; justify-self: start; white-space: normal; justify-content: flex-start; }
+  .xai-rule > summary.wf-rule { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .xai-metrics, .xai-search { grid-template-columns: minmax(0, 1fr); }
   .wf-health__score { flex-direction: column; text-align: center; }
   .pilot-actions { flex-direction: column; align-items: stretch; }
   .wf-kv { grid-template-columns: minmax(0, 1fr); gap: 2px 0; }

@@ -2,6 +2,9 @@
 
 - **Estado:** aceptado (semana 9)
 - **Fecha:** 2026-11-16
+- **Actualización de workflows y Open Data 2026-11-25:** [ADR-018](ADR-018-workflows-opendata-piloto.md) incorpora cola durable con checkpoints por agente, lotes de revisión y catálogo con publicación controlada en el esquema `opendata`.
+- **Actualización de seguridad 2026-11-25:** [ADR-017](ADR-017-zero-trust-piloto-local.md) documenta dos Keycloak en producción, mTLS, separación de roles SQL, cifrado de campos y los límites pendientes. Las limitaciones de seguridad al final de esta ADR describen su estado histórico original.
+- **Actualización 2026-11-24:** [ADR-016](ADR-016-blockchain-fabric-piloto.md) reemplaza la elección de Besu para nuevos anclajes por Fabric conforme a S7. Esta ADR conserva el contexto y las decisiones históricas; se mantiene el monolito modular y la verificación de Besu histórico.
 - **Reemplaza:** las dos versiones anteriores de "ADR-015" que se contradecían:
   - `ARQ-PRODUCTO-PILOTO-PLAN-TIC.md` §13 decía "monolito modular".
   - `GUIA_IMPLEMENTACION_ARQUITECTURA_DISTRIBUIDA_PLAN_TIC.md` §26 decía "servicios de grano grueso orientados a eventos".

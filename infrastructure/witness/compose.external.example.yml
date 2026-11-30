@@ -1,0 +1,18 @@
+# Execute only on the independent operator's host, with its own credentials.
+# Never mount the Fabric network identities or the gateway token here.
+services:
+  witness:
+    build: .
+    environment:
+      WITNESS_OPERATOR: ${WITNESS_OPERATOR:?identify the independent operator}
+      WITNESS_INDEPENDENT: "1"
+    ports: ["443:8443"]
+    volumes:
+      - ./tls:/tls:ro
+      - witness-data:/witness
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  witness-data:

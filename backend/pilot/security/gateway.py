@@ -29,7 +29,7 @@ from .sessions import SESSION_COOKIE, STORE
 
 log = logging.getLogger("pilot.gateway")
 
-PUBLIC_EXACT = {"/api/health", "/api/v1/platform/status"}
+PUBLIC_EXACT = {"/api/health"}
 PUBLIC_PREFIXES = ("/auth/",)
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -51,10 +51,12 @@ LEGACY_RULES: tuple[Rule, ...] = (
     _r("GET", "/api/expediente", Perm.CASE_READ, "file"),
     _r("GET", "/api/cogep/juicio", Perm.CASE_READ, "file"),
     _r("GET", "/api/ledger", Perm.CASE_READ, "file"),
+    _r("GET", "/api/ledger/verify", Perm.CASE_READ, "file"),
     _r("GET", "/api/opendata", Perm.CASE_READ, "file"),
     _r("GET", "/api/integration/evaluation", Perm.CASE_READ, "file"),
     _r("GET", "/api/adaptativo/variabilidad", Perm.CASE_READ, "file"),
     _r("GET", "/api/adaptativo/drift", Perm.CASE_READ, "file"),
+    _r("GET", "/api/adaptativo/alertas", Perm.CASE_READ, "file"),
     _r("GET", "/api/eval/causa", Perm.CASE_READ, "file"),
     _r("POST", "/api/cogep/chat", Perm.CASE_READ),          # causa en el cuerpo: se valida en el handler
     _r("POST", "/api/cogep/analisis", Perm.WORKFLOW_EVALUATE),
@@ -69,9 +71,56 @@ LEGACY_RULES: tuple[Rule, ...] = (
     _r("GET", "/api/sensibilidad", Perm.RESEARCH_READ),
     _r("GET", "/api/security/context", Perm.AUTHENTICATED),
     _r("GET", "/api/integration/status", Perm.AUTHENTICATED),
-    _r("GET", "/api/", Perm.WORKFLOW_READ),
-    _r("POST,PUT,PATCH,DELETE", "/api/", Perm.KNOWLEDGE_ADMIN),
 )
+
+LEGACY_READ = frozenset('/api/'+p for p in (
+    'ontology','ontology-info','dt-arch','validation','sdt-files','methodology','maltg','workflow-files',
+    'expedientes','workflow','cogep/kb','cogep/ontology','cogep/alineacion','cogep/owl/verificacion','cogep/cq'))
+LEGACY_ADMIN = frozenset('/api/'+p for p in (
+    'ontology/score','sdt-cj/scrape','evidence/capture','bitacora','adaptativo/config','adaptativo/feriados',
+    'adaptativo/supuestos','eval/gold','eval/run','adaptativo/kb-cambio','rubrica/evidencia','ahp',
+    'cogep/owl/generar','cogep/cq','experto/verificacion-externa','experto/pesos-dimensiones',
+    'experto/rubrica-eval','experto/simulacion'))
+LEGACY_RESEARCH = frozenset('/api/'+p for p in ('sdt-cj','evidence/runs','evidence/manifest','evidence/verify',
+    'evidence/snapshot','evidence/protocolo','evidence/seeds','bitacora'))
+
+# An added v1 endpoint needs an explicit perimeter policy as well as its handler's authorization.
+V1_PATHS = frozenset(('/api/v1/'+p) for p in (
+    'platform/status','me','cases','cases/{case_ref}','cases/{case_ref}/integrity','workflow-evaluations',
+    'workflow-evaluations/{evaluation_id}','workflow-evaluations/{evaluation_id}/reviews','workflow-evaluations/{evaluation_id}/verify',
+    'integrity/records/{record_id}/proof','integrity/records/{record_id}/verify','integrity/records/{record_id}/trace',
+    'integrity/records/{record_id}/export','integrity/suppressions/preview','integrity/suppressions','integrity/retention',
+    'integrity/anchor-batches','integrity/batches','xai/models','xai/legal-search','xai/metrics','audit/access-log','audit/verify',
+    'security/status','security/alerts','security/alerts/{alert_id}/acknowledge','security/assignments/events'))
+
+V1_POST_PATHS = frozenset('/api/v1/'+p for p in (
+    'workflow-evaluations','workflow-evaluations/{evaluation_id}/reviews','workflow-evaluations/{evaluation_id}/verify',
+    'integrity/records/{record_id}/verify','integrity/suppressions/preview','integrity/suppressions',
+    'integrity/anchor-batches','security/alerts/{alert_id}/acknowledge','security/assignments/events'))
+V1_GET_PATHS = (V1_PATHS-V1_POST_PATHS)|{'/api/v1/workflow-evaluations'}
+
+V1_GET_PATHS |= frozenset('/api/v1/' + p for p in (
+    'workflow-definition', 'workflow-runs', 'workflow-runs/{run_id}', 'review-batches',
+    'review-batches/{batch_id}', 'review-batches/{batch_id}/items/{item_id}', 'workflow-schedules',
+    'opendata/datasets', 'opendata/datasets/{dataset_id}'))
+V1_POST_PATHS |= frozenset('/api/v1/' + p for p in (
+    'workflow-runs', 'workflow-runs/{run_id}/cancel', 'review-batches', 'workflow-schedules',
+    'workflow-schedules/{schedule_id}/state', 'opendata/datasets',
+    'opendata/datasets/{dataset_id}/reviews', 'opendata/datasets/{dataset_id}/publish',
+    'opendata/datasets/{dataset_id}/withdraw'))
+
+
+def public_opendata(request):
+    import re
+    return request.method == 'GET' and bool(re.fullmatch(
+        r'/api/public/opendata/(?:catalog|datasets/[0-9a-f-]{36}(?:/(?:json|csv|jsonld|proof))?)', request.url.path))
+
+def known_v1(request):
+    # Do not depend on FastAPI's internal representation of included routers.
+    # A method must have an explicit policy, even if the framework registers it.
+    from starlette.routing import compile_path
+    paths=V1_GET_PATHS if request.method=='GET' else V1_POST_PATHS if request.method=='POST' else ()
+    return any(compile_path(path)[0].fullmatch(request.url.path) for path in paths)
 
 
 def _is_public(path: str) -> bool:
@@ -80,8 +129,12 @@ def _is_public(path: str) -> bool:
 
 def _match_legacy(method: str, path: str) -> Rule | None:
     for rule in LEGACY_RULES:
-        if method in rule.methods and path.startswith(rule.prefix):
+        if method in rule.methods and (path==rule.prefix or rule.prefix.endswith('/') and path.startswith(rule.prefix)):
             return rule
+    if method=='GET' and path in LEGACY_READ: return _r('GET',path,Perm.WORKFLOW_READ)
+    if method=='GET' and path in LEGACY_RESEARCH: return _r('GET',path,Perm.RESEARCH_READ)
+    if method in UNSAFE_METHODS and path in LEGACY_ADMIN: return _r(method,path,Perm.KNOWLEDGE_ADMIN)
+    if path=='/api/security/demo-token': return _r(method,path,Perm.AUTHENTICATED)
     return None
 
 
@@ -99,17 +152,12 @@ async def resolve_principal(request: Request) -> Principal:
     session = STORE.get(session_id)
     if session is None:
         return ANONYMOUS if not session_id else Principal(error="session_expired")
-    if session.tokens.expires_at - 30 < time.time():
-        try:
-            tokens = await run_in_threadpool(refresh, session.tokens.refresh_token)
-            STORE.update_tokens(session.session_id, tokens)
-        except TokenError:
-            STORE.drop(session.session_id)
-            return Principal(error="session_expired")
     try:
-        claims = await run_in_threadpool(verify_access_token, session.tokens.access_token)
+        token = await run_in_threadpool(session.current_access_token)
+        claims = await run_in_threadpool(verify_access_token, token)
         return Principal.from_claims(claims, "session")
     except TokenError as exc:
+        STORE.drop(session.session_id)
         return Principal(error=str(exc))
 
 
@@ -163,11 +211,18 @@ async def zero_trust_gateway(request: Request, call_next):
     request.state.correlation_id = incoming if incoming.replace("-", "").isalnum() else str(uuid4())
     request.state.principal = ANONYMOUS
 
-    protected = path.startswith("/api/") and not _is_public(path)
+    public_data = public_opendata(request)
+    protected = path.startswith("/api/") and not (_is_public(path) or public_data)
     if not protected:
         if path.startswith("/api/") or path.startswith("/auth/"):
             request.state.principal = await resolve_principal(request)
         response = await call_next(request)
+        if path.startswith('/auth/') or public_data:
+            principal=request.state.principal
+            await run_in_threadpool(record_access,{'correlation_id':request.state.correlation_id,
+                'subject':principal.subject,'roles':list(principal.roles),'method':method,'path':path,
+                'permission':'opendata:public' if public_data else 'authentication','decision':'deny' if response.status_code>=400 else 'allow',
+                'reason':'authentication_rejected' if response.status_code>=400 else '', 'status_code':response.status_code})
         _apply_headers(response, request)
         return response
 
@@ -180,6 +235,8 @@ async def zero_trust_gateway(request: Request, call_next):
     decision, reason, status, case_ref = "allow", "", 200, ""
     if not principal.authenticated:
         decision, reason, status = "deny", principal.error or "authentication_required", 401
+    elif (is_v1 and not known_v1(request)) or (not is_v1 and rule is None):
+        decision,reason,status='deny','policy_not_defined',403
     elif method in UNSAFE_METHODS and principal.auth_method == "session" and not _origin_allowed(request):
         decision, reason, status = "deny", "csrf_origin_mismatch", 403
     elif not principal.has(permission):
@@ -211,10 +268,7 @@ async def zero_trust_gateway(request: Request, call_next):
 
     response = await call_next(request)
     _apply_headers(response, request)
-    # Las rutas v1 registran su propia decisión fina; aquí se registran las heredadas.
-    if not is_v1 or decision == "would_deny":
-        await run_in_threadpool(
-            record_access,
-            {**audit, "decision": decision, "reason": reason, "status_code": response.status_code},
-        )
+    # Also captures validation failures and endpoints that return before fine authorization.
+    await run_in_threadpool(record_access,{**audit,'decision':'deny' if response.status_code>=400 else decision,
+        'reason':'handler_rejected' if response.status_code>=400 else reason,'status_code':response.status_code})
     return response

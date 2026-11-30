@@ -43,6 +43,10 @@
       {
         "name": "security-auditor",
         "description": "Consulta auditoría de accesos y verifica integridad"
+      },
+      {
+        "name": "data-protection-officer",
+        "description": "Gestiona órdenes autorizadas de supresión de copias locales del piloto"
       }
     ]
   },
@@ -127,13 +131,6 @@
       "firstName": "Juez",
       "lastName": "Demo",
       "email": "juez.demo@legaltechgov.test",
-      "credentials": [
-        {
-          "type": "password",
-          "value": "Ltg-wEuSXvuWcfLcja",
-          "temporary": false
-        }
-      ],
       "realmRoles": [
         "judicial-user"
       ]
@@ -145,13 +142,6 @@
       "firstName": "Revisor",
       "lastName": "Demo",
       "email": "revisor.demo@legaltechgov.test",
-      "credentials": [
-        {
-          "type": "password",
-          "value": "Ltg-61AgRr2Diht0Q4",
-          "temporary": false
-        }
-      ],
       "realmRoles": [
         "reviewer"
       ]
@@ -163,13 +153,6 @@
       "firstName": "Investigador",
       "lastName": "Demo",
       "email": "investigador.demo@legaltechgov.test",
-      "credentials": [
-        {
-          "type": "password",
-          "value": "Ltg-9F778ioq1joFK5",
-          "temporary": false
-        }
-      ],
       "realmRoles": [
         "researcher"
       ]
@@ -181,13 +164,6 @@
       "firstName": "Aprobador",
       "lastName": "OpenData",
       "email": "aprobador.opendata@legaltechgov.test",
-      "credentials": [
-        {
-          "type": "password",
-          "value": "Ltg-czm6FeoLFSmIU2",
-          "temporary": false
-        }
-      ],
       "realmRoles": [
         "opendata-reviewer",
         "knowledge-approver"
@@ -200,13 +176,6 @@
       "firstName": "Auditor",
       "lastName": "Seguridad",
       "email": "auditor.demo@legaltechgov.test",
-      "credentials": [
-        {
-          "type": "password",
-          "value": "Ltg-ExyX58Ysc9gEG6",
-          "temporary": false
-        }
-      ],
       "realmRoles": [
         "security-auditor"
       ]

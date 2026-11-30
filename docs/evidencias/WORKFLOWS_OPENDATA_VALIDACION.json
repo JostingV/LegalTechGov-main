@@ -1,0 +1,71 @@
+{
+  "executed_at": "2026-11-25T16:32:22.960270+00:00",
+  "completed": true,
+  "scope": "LOCAL_COGEP_141_PILOT; not institutional certification or legal validation",
+  "stages": [
+    {
+      "name": "regression",
+      "passed": true,
+      "seconds": 228.45,
+      "checks": 292
+    },
+    {
+      "name": "workflows_opendata_integration",
+      "passed": true,
+      "seconds": 33.49,
+      "checks": 50
+    },
+    {
+      "name": "workflows_opendata_e2e",
+      "passed": true,
+      "seconds": 7.4,
+      "checks": 25,
+      "timings": {
+        "enqueue_ms": 203.24,
+        "workflow_end_to_end_ms": 2623.44
+      }
+    },
+    {
+      "name": "workflows_opendata_frontend",
+      "passed": true,
+      "seconds": 0.1,
+      "checks": 9
+    },
+    {
+      "name": "deployment_privileges",
+      "passed": true,
+      "seconds": 3.95,
+      "checks": 3
+    }
+  ],
+  "visual_browser_check": "BLOCKED_BY_LOCAL_CA_TRUST; DOM tests performed",
+  "all_passed": true,
+  "source_sha256": {
+    "backend/pilot/workflow/agents.py": "a9fcf15c1a3578da206bf061dc889df5a29a418e9bc7f43d71206b8309c4591e",
+    "backend/pilot/workflow/api.py": "08ca25e4b0b1e9db4b2ce941ac9d24e781bf5cf6d096f9d55daa2c15f8490c94",
+    "backend/pilot/workflow/batches.py": "cc89a1f3aef20425f66a8523a4c6efb90b7fb5e599c9382c62e363eea71a746a",
+    "backend/pilot/workflow/contracts.py": "11eb4cbde717ce225886f055efd0690f6470ed462b8f42f66a47161795e5f84f",
+    "backend/pilot/workflow/mapping.py": "83d21a7a1628a5083e607144736c557163a2259212e90d26e82434916835f999",
+    "backend/pilot/workflow/orchestrator.py": "e1afecc62b47eb9e914d655784cac30da8ff7770b29dea74f76c62dc833dc99f",
+    "backend/pilot/workflow/ports.py": "0de60bbfce41cf53e89b5bf6a220caa9d7f793ca7a64725f8feb004736cd82d7",
+    "backend/pilot/workflow/runtime.py": "ec8dfe23c398b71bf066d60ba2fc04e6efab25c35437678dca4423362495e311",
+    "backend/pilot/workflow/service.py": "99ca290cdfd5a08f8cca7b29d602d12bdbaca3c6d1547b7daa6b84d88edc9e29",
+    "backend/pilot/workflow/__init__.py": "bf84e5c43310edf6f32ec2c0fe79d16d1de7e141f17362e2813778697840d095",
+    "backend/pilot/opendata/api.py": "248e8ae31cfe2753a977f3a69064e6f8b899572d4d610d5dc892d435d068c7db",
+    "backend/pilot/opendata/service.py": "b0ffb9e4fb791a4cd1f28f450a77945eb4f103b26785c6836a2cf26ab3d827cc",
+    "backend/pilot/opendata/verify.py": "3dabd6c598e32a8d567ea4d9e3e28a89d9737bf5b4acc0461e483ce44342b5a8",
+    "backend/pilot/opendata/__init__.py": "dedbf5a759b9dda75ff2f95d8ae2f38ec801a1f14b3292f8a62155b9ecb87cb8",
+    "backend/pilot/db.py": "0cd3dd3fb69f3aa3386ae4cd33f1b3a20720ad6488c1e41d9691ba833d13053a",
+    "backend/pilot/api.py": "b3e25224f1b159585b95f243cf5449ce6678b6bb812ac040544356da4466eb9a",
+    "backend/pilot/security/policy.py": "f749aa81353a7838950758e42b6efd4d244fb6151ca6489c02fd40d351fc1624",
+    "backend/pilot/security/gateway.py": "e43a1e91245ea9bcf51c53c5e44adef05a132aee0c749af4aa950ebd18827c94",
+    "backend/pilot/security/bootstrap.py": "1ef341439f121a48d31f8e9ca86767b7296fd819eca57d63e29f120b6d0b7d67",
+    "backend/pilot/integrity/suppression.py": "48d2c8dd8ae5fa31ff4d6f008f681d5d612b07eb10d0ae6d7fd6cd653b63814f",
+    "frontend/pages/workflow-operations.html": "a5b04d19090d1a3f84e78e9e7cbb37db7b2f726251c99a10df96a9551434be9e",
+    "frontend/assets/js/workflow-operations.js": "8a8f53a9dc54eb658223bfea51ce2adc5b388bd96e3add43f467512eadf73261",
+    "frontend/assets/css/workflow-operations.css": "ef167401195e117a6f943508bc2df60c524aa752099f3426f4c076c46b02b2cf",
+    "frontend/assets/js/tab-pilot.js": "d0fbdbff48b7cb85a2336b19845d1716d434c7d36d0ec3dcad51cc5d6c4048f6",
+    "frontend/pages/workflow.html": "335fc60f6914fdd5f960ef6ca169bae3b63cf58b5503a78af3bb5fc04c70fc1f"
+  },
+  "total_checks": 379
+}

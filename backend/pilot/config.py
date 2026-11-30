@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -13,7 +14,10 @@ class ConfigurationError(RuntimeError):
 
 
 def _env(name: str, default: str | None = None, *, required: bool = False) -> str:
-    value = os.getenv(name, default)
+    value = os.getenv(name)
+    if value is None and os.getenv('SECRETS_FILE'):
+        value=json.loads(Path(os.environ['SECRETS_FILE']).read_text()).get(name)
+    if value is None: value=default
     if required and not value:
         raise ConfigurationError(f"Variable de entorno obligatoria no definida: {name}")
     return value or ""
@@ -51,6 +55,32 @@ class Settings:
     batch_max_age_seconds: int
     worker_interval_seconds: int
     max_upload_bytes: int
+    anchor_backend: str = "besu"
+    fabric_gateway_url: str = "https://fabric-gateway:8443"
+    blockchain_tls_ca: str = "/trust/ca.crt"
+    blockchain_token_file: str = "/trust/token"
+    witness_url: str = ""
+    witness_public_key_file: str = "/trust/witness.pub"
+    witness_tls_ca: str = "/trust/ca.crt"
+    witness_token_file: str = "/trust/witness.token"
+    witness_independent: bool = False
+    integrity_verify_interval_seconds: int = 300
+    integrity_verify_batch_size: int = 100
+    witness_publish_interval_seconds: int = 30
+    retention_days_json: str = "{}"
+    assignment_max_age_seconds: int = 300
+    assignment_reconcile_seconds: int = 60
+    session_idle_seconds: int = 900
+    session_max_seconds: int = 28800
+    token_max_lifetime_seconds: int = 300
+    oidc_introspection: bool = False
+    service_tls_ca: str = ""
+    service_tls_cert: str = ""
+    service_tls_key: str = ""
+    database_bootstrap: bool = True
+    database_tls: bool = False
+    security_alert_threshold: int = 5
+    security_alert_window_seconds: int = 300
 
     @property
     def oidc_public_base(self) -> str:
@@ -73,6 +103,10 @@ def get_settings() -> Settings:
         for origin in _env("ALLOWED_ORIGINS", f"{public_url},http://127.0.0.1:8082").split(",")
         if origin.strip()
     )
+    assignment_age=int(_env('ASSIGNMENT_MAX_AGE_SECONDS','300'))
+    reconcile=int(_env('ASSIGNMENT_RECONCILE_SECONDS','60'))
+    if not 0 < reconcile < assignment_age:
+        raise ConfigurationError('La conciliación debe ser positiva y menor que la antigüedad máxima de asignación')
     return Settings(
         environment=_env("ENVIRONMENT", "development"),
         zero_trust_mode=mode,
@@ -97,4 +131,30 @@ def get_settings() -> Settings:
         batch_max_age_seconds=int(_env("BATCH_MAX_AGE_SECONDS", "20")),
         worker_interval_seconds=int(_env("WORKER_INTERVAL_SECONDS", "5")),
         max_upload_bytes=int(_env("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024))),
+        anchor_backend=_env("ANCHOR_BACKEND", "besu"),
+        fabric_gateway_url=_env("FABRIC_GATEWAY_URL", "https://fabric-gateway:8443"),
+        blockchain_tls_ca=_env("BLOCKCHAIN_TLS_CA", "/trust/ca.crt"),
+        blockchain_token_file=_env("BLOCKCHAIN_TOKEN_FILE", "/trust/token"),
+        witness_url=_env("WITNESS_URL", ""),
+        witness_public_key_file=_env("WITNESS_PUBLIC_KEY_FILE", "/trust/witness.pub"),
+        witness_tls_ca=_env("WITNESS_TLS_CA", "/trust/ca.crt"),
+        witness_token_file=_env("WITNESS_TOKEN_FILE", "/trust/witness.token"),
+        witness_independent=_env("WITNESS_INDEPENDENT", "0") == "1",
+        integrity_verify_interval_seconds=max(10,int(_env("INTEGRITY_VERIFY_INTERVAL_SECONDS", "300"))),
+        integrity_verify_batch_size=max(1,int(_env("INTEGRITY_VERIFY_BATCH_SIZE", "100"))),
+        witness_publish_interval_seconds=max(1,int(_env("WITNESS_PUBLISH_INTERVAL_SECONDS", "30"))),
+        retention_days_json=_env("RETENTION_DAYS_JSON", "{}") or "{}",
+        assignment_max_age_seconds=assignment_age,
+        assignment_reconcile_seconds=reconcile,
+        session_idle_seconds=int(_env('SESSION_IDLE_SECONDS','900')),
+        session_max_seconds=int(_env('SESSION_MAX_SECONDS','28800')),
+        token_max_lifetime_seconds=int(_env('TOKEN_MAX_LIFETIME_SECONDS','300')),
+        oidc_introspection=_env('OIDC_INTROSPECTION','0')=='1',
+        service_tls_ca=_env('SERVICE_TLS_CA'),
+        service_tls_cert=_env('SERVICE_TLS_CERT'),
+        service_tls_key=_env('SERVICE_TLS_KEY'),
+        database_bootstrap=_env('DATABASE_BOOTSTRAP','1')=='1',
+        database_tls=_env('DATABASE_TLS','0')=='1',
+        security_alert_threshold=max(2,int(_env('SECURITY_ALERT_THRESHOLD','5'))),
+        security_alert_window_seconds=max(10,int(_env('SECURITY_ALERT_WINDOW_SECONDS','300'))),
     )

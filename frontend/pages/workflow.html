@@ -34,7 +34,7 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
      Va la ÚLTIMA: gana por cascada sin !important. -->
 <link rel="stylesheet" href="../assets/css/controls.css?v=20260917g">
 <!-- Sistema visual propio del modulo 06 (escala tipografica y rejillas). -->
-<link rel="stylesheet" href="../assets/css/workflow.css?v=20261116b">
+<link rel="stylesheet" href="../assets/css/workflow.css?v=20261116c">
 <style>
 /* ── Animaciones flujo procesal (tab 06) + COGEP ─────────────────── */
 @keyframes wfDashMove { to { stroke-dashoffset: -48; } }
@@ -74,8 +74,8 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
 </style>
 <!-- Runtime compartido (header/nav, tema, animación de arranque) + lógica propia de esta página -->
 <script src="../assets/js/core.js?v=20260917g" defer></script>
-<script src="../assets/js/tab-workflow.js?v=20261116b" defer></script>
-<script src="../assets/js/tab-pilot.js?v=20261116b" defer></script>
+<script src="../assets/js/tab-workflow.js?v=20261116c" defer></script>
+<script src="../assets/js/tab-pilot.js?v=20261125-workflows" defer></script>
 </head>
 <body data-page="workflow">
 
@@ -92,6 +92,7 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
 <main>
 <div class="section active wf-page" id="sec-workflow">
   <div class="stitle">WORKFLOW ❱❱ <span id="wf-proc-name" style="color:var(--cyan)"></span></div>
+  <p class="wf-callout"><a href="workflow-operations.html">Lotes de revisión, programaciones y catálogo Open Data →</a></p>
 
   <!-- ── FLUJO PROCESAL BPMN ─────────────────────────────────────── -->
   <section class="panel" aria-labelledby="wf-flow-title">
@@ -200,13 +201,14 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
       <div class="pbody" id="wf-tech-ai"></div>
     </section>
     <section class="panel">
-      <div class="ph"><h2 class="ptitle">⛓ Blockchain</h2><span class="pbadge">Hyperledger Besu</span></div>
+      <div class="ph"><h2 class="ptitle">⛓ Blockchain</h2><span class="pbadge">Hyperledger Fabric · piloto S7</span></div>
       <div class="pbody" id="wf-tech-bc"></div>
     </section>
     <section class="panel">
-      <div class="ph"><h2 class="ptitle">🌐 Open Data</h2><span class="pbadge">JSON-LD · CSV</span></div>
+      <div class="ph"><h2 class="ptitle">Vista privada seudonimizada</h2><span class="pbadge">No publicada</span></div>
       <div class="pbody">
         <div id="wf-tech-od"></div>
+        <p class="wf-muted">Esta vista requiere acceso a la causa. Las publicaciones agregadas y aprobadas están en el <a href="workflow-operations.html#catalog">catálogo Open Data</a>.</p>
         <pre id="wf-od-preview" class="wf-pre"></pre>
         <div class="wf-buttons">
           <button class="vis-ctrl-btn" onclick="odOpen('jsonld')">⤓ JSON-LD</button>

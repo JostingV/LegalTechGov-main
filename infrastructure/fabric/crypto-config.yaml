@@ -1,0 +1,16 @@
+OrdererOrgs:
+  - Name: ConsejoOrderer
+    Domain: orderer.legaltech.local
+    EnableNodeOUs: true
+    Specs:
+      - Hostname: orderer
+        SANS: [fabric-orderer]
+PeerOrgs:
+  - Name: ConsejoJudicatura
+    Domain: cj.legaltech.local
+    EnableNodeOUs: true
+    Template:
+      Count: 2
+      SANS: ["{{.Hostname}}.cj.legaltech.local"]
+    Users:
+      Count: 2
