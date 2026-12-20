@@ -1083,6 +1083,7 @@ def get_expediente(file: str = ""):
         if node and node not in seen:
             seen.add(node); refs.append(node)
 
+    _attach_explanations(data, pasos)
     label, juicio = _causa_label(data, name)
     data["pasos"]    = pasos
     data["nodeRefs"] = refs
@@ -1341,6 +1342,27 @@ def razonar_expediente(data):
         engine_version=workflow_ports.PORTS.engine_version,
     )
     return response
+
+
+def _attach_explanations(data, pasos):
+    """Añade a cada paso una explicación automática (base COGEP + cronología).
+    Un fallo aquí no impide mostrar la causa: el paso queda sin explicación."""
+    from pilot.xai.activity_explanation import explain_steps
+    from pilot.xai.legal_index import get_index
+    kb = load_kb()
+    if "error" in kb:
+        return
+    try:
+        explanations = explain_steps(
+            pasos, kb=kb, procedure=_detect_procedimiento(kb, data),
+            business_days=business_days, parse_date=_parse_dt_str,
+            filing_date=_parse_dt_str((data.get("cabecera") or {}).get("FechaIngreso")),
+            legal_index=get_index(_LAW_PDF) if _LAW_PDF else None)
+    except Exception:
+        log.exception("no se pudo generar la explicación automática de las actuaciones")
+        return
+    for paso, explanation in zip(pasos, explanations):
+        paso["explicacion"] = explanation
 
 
 @app.get("/api/cogep/kb", summary="Base de conocimiento COGEP (cruda)", tags=["COGEP IA"])

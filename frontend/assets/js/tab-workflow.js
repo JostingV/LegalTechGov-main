@@ -366,6 +366,43 @@ function wfBindNodeTips(){
 }
 
 // ── Activity detail window (modal) ──
+// Texto legible: los nombres del SATJE llegan en mayúsculas y sin tildes.
+const WF_TILDES = { RAZON:'razón', UNICA:'única', UNICO:'único', ENVIO:'envío', TRAMITE:'trámite', PRORROGA:'prórroga',
+  TELEMATICA:'telemática', TELEMATICO:'telemático', DIAS:'días', DIA:'día', MAS:'más', PRACTICA:'práctica',
+  ULTIMA:'última', ULTIMO:'último', NUMERO:'número', TECNICO:'técnico', TECNICA:'técnica', AUTOMATICO:'automático',
+  AUTOMATICA:'automática', INTERES:'interés', CEDULA:'cédula', PAGINA:'página', GENERICO:'genérico', GENERICA:'genérica',
+  JURIDICO:'jurídico', JURIDICA:'jurídica', PUBLICO:'público', PUBLICA:'pública', PERIODO:'período' };
+const WF_SIGLAS = new Set(['COGEP','COFJ','CRE','SATJE','IESS','CNJ','RUC','PDF','IA','XAI']);
+function wfWord(w){
+  const up=w.toUpperCase();
+  if(WF_SIGLAS.has(up)) return up;
+  if(WF_TILDES[up]) return WF_TILDES[up];
+  if(/CION$/.test(up)) return up.slice(0,-4).toLowerCase()+'ción';
+  if(/SION$/.test(up)) return up.slice(0,-4).toLowerCase()+'sión';
+  return w.toLowerCase();
+}
+// "CITACION REALIZADA" → "Citación realizada"; "enTramite" → "En trámite"; el texto ya mixto no se toca.
+function wfNice(s){
+  s=String(s??'').replace(/([a-záéíóúñ])([A-ZÁÉÍÓÚÑ])/g,'$1 $2').trim();
+  const letters=s.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g,'');
+  const upper=letters.replace(/[^A-ZÁÉÍÓÚÑ]/g,'').length;
+  const mixed = letters.length && upper/letters.length<0.6 && !/^[a-záéíóúñ]+ [A-ZÁÉÍÓÚÑ]/.test(s);
+  if(!letters.length || mixed) return s;
+  const out=s.replace(/[A-Za-zÁÉÍÓÚÑáéíóúñ]+/g, wfWord);
+  return out.replace(/[A-Za-zÁÉÍÓÚÑáéíóúñ]/, ch=>ch.toUpperCase());
+}
+// Suaviza mayúsculas sostenidas dentro de un texto largo (p. ej. el dictamen del razonador).
+function wfSoften(t){
+  return String(t||'').replace(/\b[A-ZÁÉÍÓÚÑ]{3,}\b/g, w=>WF_SIGLAS.has(w)?w:w.toLowerCase())
+    .replace(/(^|[.!?]\s+)([a-záéíóúñ])/g,(m,a,b)=>a+b.toUpperCase());
+}
+const WF_MESES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+function wfFecha(iso){
+  const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso||''));
+  return m ? `${+m[3]} ${WF_MESES[+m[2]-1]} ${m[1]}` : '';
+}
+const WF_VEREDICTO={ CUMPLE:'A tiempo', ALERTA:'Retraso leve', INCUMPLE:'Fuera de plazo', NO_EVALUABLE:'No evaluable' };
+
 function wfOpenActivity(nodeId){
   const causa=wfState.causa; if(!causa) return;
   const ps=(causa.actsByNode||{})[nodeId]||[];
@@ -374,60 +411,155 @@ function wfOpenActivity(nodeId){
   const modal=document.getElementById('wf-modal'), body=document.getElementById('wf-modal-body'),
         title=document.getElementById('wf-modal-title'), sub=document.getElementById('wf-modal-sub');
   if(!modal) return;
-  // fields to show, in order, with friendly labels
-  // (Fecha y Hora unificadas en un solo campo; se omiten Judicatura y Grafo flujo)
+  // campos del expediente (Login no llega: la capa anticorrupción lo elimina)
   const FIELDS=[
-    ['seq','Secuencia (orden temporal)'],['FechaProvidencia','Fecha y hora'],
-    ['TipoProvidencia','Tipo de providencia'],['NombreProvidencia','Nombre'],['Estado','Estado'],
-    ['Login','Login'],['loginT','Login (tramitador)'],['IdProvidencia','Id providencia'],
-    ['IdTipoActividad','Tipo actividad'],
+    ['FechaProvidencia','Fecha y hora'],['TipoProvidencia','Tipo de providencia'],['NombreProvidencia','Nombre'],
+    ['Estado','Estado'],['IdProvidencia','Id providencia'],['IdTipoActividad','Tipo actividad'],
     ['FechaSistema','Fecha sistema'],['UltimaModificacion','Última modificación'],['Visible','Visible']
   ];
-  title.textContent = node.label || (ps[0].NombreProvidencia||'Actividad');
-  sub.textContent = `${causa.label||('Causa '+(causa.juicio||''))} — ${ps.length} ocurrencia${ps.length>1?'s':''} en esta actividad`;
+  title.textContent = wfNice(node.label || ps[0].NombreProvidencia || 'Actividad');
+  sub.textContent = wfNice(causa.label||('Causa '+(causa.juicio||''))) + (ps.length>1?` · ${ps.length} ocurrencias`:'');
 
-  // ── Dictamen del razonador COGEP para esta actividad ──
-  let dictHtml='';
-  const dictas=((wfState.salud&&wfState.salud.resultados)||[]).filter(r=>r.nodeId===nodeId);
-  if(dictas.length){
-    dictHtml = dictas.map(r=>{
-      const c=SALUD_COL[r.estado]||'#64748b';
-      return `<div class="wf-callout" style="--accent:${c}">
-        <div class="wf-result__head"><span class="wf-chip" style="color:${c}"><span class="wf-dot"></span>${wfEsc(r.estado)}</span>
-          <span>⚖ Dictamen del razonador</span>
-          <span class="wf-muted">${wfEsc(r.articulo)} COGEP${r.dias!=null?` · ${r.dias}/${r.termino_dias} días hábiles`:''}</span></div>
-        <div>${wfEsc(r.dictamen||'')}</div>
-      </div>`;
-    }).join('');
-  } else if(wfState.salud){
-    dictHtml = `<p class="wf-muted">⚖ El razonador COGEP no tiene un término legal parametrizado para esta actividad (informativa).</p>`;
-  }
-  body.innerHTML = ps.map((p,i)=>{
+  const resultados=(wfState.salud&&wfState.salud.resultados)||[];
+  const porRegla={}; resultados.forEach(r=>{ porRegla[r.regla]=r; });
+  const mostradas=new Set();
+  const stage=(wfState.data.stages||[]).find(s=>s.id===node.stage);
+
+  let html = ps.map((p,i)=>{
     const rows=FIELDS.filter(([k])=>p[k]!=null && p[k]!=='').map(([k,lbl])=>
       `<dt>${wfEsc(lbl)}</dt><dd title="${wfEsc(p[k])}">${wfEsc(p[k])}</dd>`).join('');
-    const uid = `${p.seq}-${i}`;
-    const analisis = `
-      <div class="wf-card">
-        <h3 class="wf-subtitle" style="margin:0">⚖ Análisis IA de esta actuación</h3>
-        <p class="wf-muted">Suba el documento del juzgador (PDF o TXT).</p>
-        <div class="wf-analysis__controls" style="grid-template-columns:minmax(0,1fr) auto">
-          <input type="file" id="wf-mod-file-${uid}" accept=".pdf,.txt">
-          <button class="vis-ctrl-btn" onclick="wfModalAnalizar('${uid}')">⚖ Analizar con IA COGEP</button>
+    const uid=`${p.seq}-${i}`;
+    const analisis=`
+      <details>
+        <summary>Analizar el documento con IA</summary>
+        <div class="wfx-more__body">
+          <p class="wf-muted">Suba el documento del juzgador (PDF o TXT) para verificar su contenido.</p>
+          <div class="wf-analysis__controls" style="grid-template-columns:minmax(0,1fr) auto">
+            <input type="file" id="wf-mod-file-${uid}" accept=".pdf,.txt">
+            <button class="vis-ctrl-btn" onclick="wfModalAnalizar('${uid}')">Analizar</button>
+          </div>
+          <div id="wf-mod-status-${uid}" class="wf-status" aria-live="polite"></div>
+          <div id="wf-mod-result-${uid}" class="wf-result wf-callout"></div>
+          <div id="wf-mod-hallazgos-${uid}" class="wf-findings"></div>
         </div>
-        <div id="wf-mod-status-${uid}" class="wf-status" aria-live="polite"></div>
-        <div id="wf-mod-result-${uid}" class="wf-result wf-callout"></div>
-        <div id="wf-mod-hallazgos-${uid}" class="wf-findings"></div>
-      </div>`;
-    return `<section style="display:flex;flex-direction:column;gap:14px">
-        <div class="wf-step-tag"><b>Paso ${p.seq}</b>${wfEsc(p.NombreProvidencia||'')}</div>
-        <dl class="wf-kv wf-kv--wrap">${rows}</dl>
-        ${dictHtml}
-        ${analisis}
-      </section>`;
+      </details>`;
+    const datos=`<details><summary>Datos del expediente</summary>
+        <div class="wfx-more__body"><dl class="wf-kv wf-kv--wrap">${rows}</dl></div></details>`;
+    return wfExplicacionHtml(p, stage, porRegla, mostradas, datos, analisis);
   }).join('');
+
+  // dictámenes de este nodo que no quedaron dentro de un plazo (p. ej. sin explicación disponible)
+  const resto=resultados.filter(r=>r.nodeId===nodeId && !mostradas.has(r.regla));
+  html += resto.map(r=>{
+    const c=SALUD_COL[r.estado]||'#64748b';
+    return `<div class="wf-callout" style="--accent:${c}">
+        <b style="color:${c}">${wfEsc(WF_VEREDICTO[r.estado]||r.estado)}</b> · ${wfEsc(r.nombre||'')} <span class="wf-muted">${wfEsc(r.articulo)} COGEP</span>
+        <div class="wf-muted" style="margin-top:6px">${wfEsc(wfSoften(r.dictamen||''))}</div>
+      </div>`;
+  }).join('');
+  body.innerHTML = html;
+  body.scrollTop = 0;
+  const box=modal.querySelector('.wf-modal__box'); if(box) box.scrollTop=0;
   modal.style.display='flex';
 }
 function wfCloseActivity(){ const m=document.getElementById('wf-modal'); if(m) m.style.display='none'; }
+
+// Explicación de una actuación: ¿qué es?, ¿por qué se hizo?, ¿cuándo?, plazos.
+function wfExplicacionHtml(p, stage, porRegla, mostradas, datos, analisis){
+  const ex=p.explicacion;
+  if(!ex){   // backend sin explicación: se muestran los datos tal cual
+    return `<article class="wfx"><div class="wfx-meta"><span class="wfx-step">Paso ${wfEsc(p.seq)}</span></div>
+      <div class="wfx-more">${datos.replace('<details>','<details open>')}${analisis}</div></article>`;
+  }
+  const a=ex.acto, reg=ex.registro||{}, c=ex.cronologia||{}, pq=ex.porque||{};
+
+  // ── Qué es ──
+  const titulo = a ? a.nombre : 'Actuación de trámite';
+  const registrado=[`Registrado como «${wfNice(reg.nombre)}»`, wfNice(reg.tipo), wfNice(reg.estado)].filter(Boolean).join(' · ');
+  const chips=[];
+  if(a && a.articulo) chips.push(`<span class="wfx-chip wfx-chip--law">§ ${wfEsc(a.articulo)}${/COFJ|CRE/.test(a.articulo)?'':' COGEP'}</span>`);
+  if(a && a.sujeto) chips.push(`<span class="wfx-chip" title="${wfEsc(a.rol)}">${wfEsc(a.sujeto)}</span>`);
+  const etapa=(ex.etapas&&ex.etapas.length)?ex.etapas.join(' / '):(stage?stage.label:'');
+  if(etapa) chips.push(`<span class="wfx-chip">${wfEsc(wfNice(etapa))}</span>`);
+
+  // ── Por qué ──
+  let porque;
+  if(!a){
+    porque=`<p class="wfx-lead">Es una actuación de trámite: no corresponde a un acto procesal del COGEP, por eso no tiene un artículo específico que la respalde ni plazos asociados.</p>`;
+  } else {
+    const o=pq.origen;
+    const lead = o
+      ? `<p class="wfx-lead">Sigue a <b>${wfEsc(o.acto)}</b>${o.paso?` (paso ${wfEsc(o.paso)}, ${wfEsc(wfFecha(o.fecha))})`:` (${wfEsc(wfFecha(o.fecha))})`}: desde ese acto corre un plazo de ${wfEsc(o.termino_dias)} días hábiles para realizarlo.</p>`
+      : '';
+    const f=pq.fundamento;
+    let cita='';
+    if(f && f.cita){
+      const rel=(f.relacionados||[]).length;
+      cita=`<blockquote class="wfx-quote">
+          <div class="wfx-quote__ref">${wfEsc(f.articulo)} COGEP${f.titulo?` · ${wfEsc(f.titulo)}`:''}</div>
+          <p>«${wfEsc(f.cita)}»</p>
+          ${f.texto && f.texto.length>f.cita.length+5 ? `<details><summary>Leer artículo completo</summary><p class="wfx-quote__full">${wfEsc(f.texto)}</p></details>`:''}
+          <small>Texto oficial del COGEP${f.pagina?`, pág. ${wfEsc(f.pagina)}`:''}${rel?` · relacionados: ${wfEsc(f.relacionados.slice(0,4).join(', '))}${rel>4?` y ${rel-4} más`:''}`:''}</small>
+        </blockquote>`;
+    } else if(f){
+      cita=`<blockquote class="wfx-quote"><div class="wfx-quote__ref">${wfEsc(f.referencia)}</div><small>${wfEsc(f.nota||'')}</small></blockquote>`;
+    }
+    porque = lead + cita || `<p class="wfx-lead">Respaldo: ${wfEsc(a.articulo)} COGEP.</p>`;
+  }
+
+  // ── Cuándo ──
+  const punto=(v, cls, etiqueta)=> v
+    ? `<li class="wfx-time__item ${cls}"><span class="wfx-dot"></span><b title="${wfEsc(wfNice(v.nombre))}">${wfEsc(v.acto||wfNice(v.nombre))}</b><small>${etiqueta} · ${wfEsc(wfFecha(v.fecha))}</small></li>`
+    : `<li class="wfx-time__item is-empty ${cls}"><span class="wfx-dot"></span><small>${etiqueta==='Antes'?'Inicio de la causa':'Último paso registrado'}</small></li>`;
+  const salto=v=>`<li class="wfx-time__gap" aria-hidden="true"><span>${v&&v.dias_habiles!=null?`+${v.dias_habiles} días`:''}</span></li>`;
+  const tiempo=`<ol class="wfx-time">
+      ${punto(c.anterior,'','Antes')}${salto(c.anterior)}
+      <li class="wfx-time__item is-current"><span class="wfx-dot"></span><b>Este paso</b><small>${wfEsc(wfFecha(reg.fecha))}</small></li>
+      ${salto(c.siguiente)}${punto(c.siguiente,'','Después')}
+    </ol>
+    <p class="wfx-hint">En días hábiles${c.dias_habiles_desde_inicio?` · ${wfEsc(c.dias_habiles_desde_inicio)} desde el inicio de la causa`:''}</p>`;
+
+  // ── Plazos ──
+  const plazos=(ex.terminos||[]).map(t=>{
+    const r=porRegla[t.regla];
+    const pie=[t.rol==='abre'?`Para «${t.acto_relacionado}»`:`Desde «${t.acto_relacionado}»`, t.articulo, t.indicador && !/indicador/i.test(t.nombre)?'indicador de gestión':''].filter(Boolean).join(' · ');
+    if(t.rol==='cierra' && t.evaluado_en_paso!=null)
+      return `<div class="wfx-note">${wfEsc(t.nombre)}: se mide en la primera ocurrencia de este acto (paso ${wfEsc(t.evaluado_en_paso)}).</div>`;
+    if(t.rol==='cierra' && !t.evaluable)
+      return `<div class="wfx-note">${wfEsc(t.nombre)}: no evaluable, porque no consta «${wfEsc(t.acto_relacionado)}» en el expediente.</div>`;
+    if(t.rol==='abre' && t.dias_habiles_hasta_acto==null)
+      return `<div class="wfx-note">Abre ${wfEsc(t.termino_dias)} días hábiles para «${wfEsc(t.acto_relacionado)}», que no consta después en el expediente.</div>`;
+    const dias = t.rol==='abre' ? t.dias_habiles_hasta_acto : (r&&r.dias!=null?r.dias:null);
+    const ok = r && r.estado && r.estado!=='NO_EVALUABLE';
+    const col = ok ? (SALUD_COL[r.estado]||'var(--cyan)') : 'var(--cyan)';
+    if(ok) mostradas.add(t.regla);
+    const pct = dias!=null ? Math.min(100, Math.round(dias/Math.max(1,t.termino_dias)*100)) : 0;
+    return `<div class="wfx-term" style="--c:${col}">
+        <div class="wfx-term__head"><span>${wfEsc(t.nombre)}</span>${ok?`<span class="wfx-badge">${wfEsc(WF_VEREDICTO[r.estado]||r.estado)}</span>`:''}</div>
+        ${dias!=null?`<div class="wfx-bar" role="img" aria-label="${wfEsc(dias)} de ${wfEsc(t.termino_dias)} días hábiles"><i style="width:${pct}%"></i></div>`:''}
+        <div class="wfx-term__foot"><b>${dias!=null?`${wfEsc(dias)} de ${wfEsc(t.termino_dias)}`:wfEsc(t.termino_dias)} días hábiles</b> · ${wfEsc(pie)}</div>
+        ${ok&&r.dictamen?`<details><summary>Ver dictamen del razonador</summary><p class="wfx-term__dict">${wfEsc(wfSoften(r.dictamen))}</p></details>`:''}
+      </div>`;
+  }).join('');
+
+  const req=ex.requisitos||[];
+  const requisitos = req.length ? `<details><summary>Qué debe contener este acto <span class="wfx-count">${req.length}</span></summary>
+      <ul class="wfx-list wfx-more__body">${req.map(q=>`<li>${wfEsc(q.descripcion)}</li>`).join('')}</ul></details>` : '';
+
+  return `<article class="wfx">
+      <div class="wfx-hero">
+        <div class="wfx-meta"><span class="wfx-step">Paso ${wfEsc(c.posicion)} de ${wfEsc(c.total)}</span><span>${wfEsc(wfFecha(reg.fecha))}</span></div>
+        <h3 class="wfx-title">${wfEsc(titulo)}</h3>
+        ${registrado?`<p class="wfx-sub">${wfEsc(registrado)}</p>`:''}
+        ${chips.length?`<div class="wfx-chips">${chips.join('')}</div>`:''}
+      </div>
+      <section class="wfx-block"><h4 class="wfx-label">¿Por qué se hizo?</h4>${porque}</section>
+      <section class="wfx-block"><h4 class="wfx-label">En la línea de tiempo</h4>${tiempo}</section>
+      ${plazos?`<section class="wfx-block"><h4 class="wfx-label">Plazos</h4>${plazos}</section>`:''}
+      <div class="wfx-more">${requisitos}${datos}${analisis}</div>
+      <p class="wfx-foot">${wfEsc(ex.alcance||'')}</p>
+    </article>`;
+}
 
 // pan + wheel zoom (bound once)
 (function wfInitPan(){
@@ -435,7 +567,8 @@ function wfCloseActivity(){ const m=document.getElementById('wf-modal'); if(m) m
     const wrap=document.getElementById('wf-canvas-wrap');
     if(!wrap){ return setTimeout(bind,300); }
     wrap.addEventListener('mousedown',e=>{
-      if(e.target.closest('.wf-node')) return;
+      // la ventana de actividad vive dentro del lienzo: no debe arrastrar el diagrama
+      if(e.target.closest('.wf-node, #wf-modal')) return;
       wfState.drag={x:e.clientX,y:e.clientY,tx:wfState.tx,ty:wfState.ty};
       wrap.style.cursor='grabbing';
     });
@@ -447,6 +580,8 @@ function wfCloseActivity(){ const m=document.getElementById('wf-modal'); if(m) m
     });
     window.addEventListener('mouseup',()=>{ if(wfState.drag){ wfState.drag=null; wrap.style.cursor='grab'; } });
     wrap.addEventListener('wheel',e=>{
+      // dentro de la ventana de actividad la rueda desplaza su contenido, no hace zoom
+      if(e.target.closest('#wf-modal')) return;
       e.preventDefault();
       const r=wrap.getBoundingClientRect();
       wfZoomAt(e.deltaY<0?1.12:0.89, e.clientX-r.left, e.clientY-r.top);
