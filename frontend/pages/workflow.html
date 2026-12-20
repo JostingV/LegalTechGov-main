@@ -34,7 +34,7 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
      Va la ÚLTIMA: gana por cascada sin !important. -->
 <link rel="stylesheet" href="../assets/css/controls.css?v=20260917g">
 <!-- Sistema visual propio del modulo 06 (escala tipografica y rejillas). -->
-<link rel="stylesheet" href="../assets/css/workflow.css?v=20261116c">
+<link rel="stylesheet" href="../assets/css/workflow.css?v=20261220a">
 <style>
 /* ── Animaciones flujo procesal (tab 06) + COGEP ─────────────────── */
 @keyframes wfDashMove { to { stroke-dashoffset: -48; } }
@@ -74,8 +74,9 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
 </style>
 <!-- Runtime compartido (header/nav, tema, animación de arranque) + lógica propia de esta página -->
 <script src="../assets/js/core.js?v=20260917g" defer></script>
-<script src="../assets/js/tab-workflow.js?v=20261116c" defer></script>
+<script src="../assets/js/tab-workflow.js?v=20261220a" defer></script>
 <script src="../assets/js/tab-pilot.js?v=20261125-workflows" defer></script>
+<script src="../assets/js/tab-harness.js?v=20261220a" defer></script>
 </head>
 <body data-page="workflow">
 
@@ -191,6 +192,31 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
         <div id="wf-pdf-result" class="wf-result wf-callout"></div>
         <div id="wf-hallazgos" class="wf-findings"></div>
       </div>
+    </div>
+  </section>
+
+  <!-- ── HARNESS XAI — siguiente actuación (determinista, sin LLM) ── -->
+  <section class="panel" id="hx-panel" style="display:none" aria-labelledby="hx-title">
+    <div class="ph">
+      <h2 class="ptitle" id="hx-title">Harness XAI — siguiente actuación</h2>
+      <span class="pbadge">determinista · sin LLM</span>
+    </div>
+    <div class="pbody">
+      <p class="wf-muted" id="hx-reached"></p>
+      <div class="hx-controls">
+        <div class="hx-seg" role="group" aria-label="Modo">
+          <button type="button" data-mode="validacion" onclick="hMode('validacion')">Validación</button>
+          <button type="button" data-mode="continuacion" onclick="hMode('continuacion')">Continuación</button>
+        </div>
+        <label class="wf-field" id="hx-corte-field"><span>Cortar en la etapa</span>
+          <select id="hx-corte" class="app-select"></select>
+        </label>
+        <span class="hx-unlock" id="hx-unlock" style="display:none"></span>
+        <button class="vis-ctrl-btn" onclick="hLoadOptions()">Ver opciones</button>
+      </div>
+      <div id="hx-status" class="wf-status" aria-live="polite"></div>
+      <div id="hx-options"></div>
+      <div id="hx-result"></div>
     </div>
   </section>
 

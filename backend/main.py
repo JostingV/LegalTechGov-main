@@ -3871,10 +3871,116 @@ def get_muestra():
                             "poblacional. El índice empírico global es un indicador sobre la muestra estudiada.")}
 
 
+_LAW_PDF = next(iter(sorted((DATA_DIR / "law").glob("*COGEP*.pdf"))), None) if (DATA_DIR / "law").exists() else None
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Harness XAI — continuación verificable del proceso (sin LLM).
+#  Modo validación: corta la causa en una etapa y compara la providencia
+#  generada con la real. Modo continuación: desbloquea la etapa siguiente.
+#  Paquete: pilot/xai/harness · Caché OCR: /data/LegalCase/.harness_cache
+# ═══════════════════════════════════════════════════════════════════
+from pilot.xai.harness import service as _harness
+_HARNESS_WF: dict = {}
+
+
+def _harness_workflow(code):
+    """Grafo BPMN del procedimiento cuyo código empieza por ``code`` (p. ej. «141»), en caché por archivo."""
+    path = _resolve_wf_path("")
+    if path is None:
+        return None
+    key = (code, path.stat().st_mtime_ns)
+    if key not in _HARNESS_WF:
+        first = parse_workflow(path, 0)
+        row = next((p["idx"] for p in first.get("processes", []) if str(p["codigo"]).split()[0] == str(code)), None)
+        _HARNESS_WF[key] = parse_workflow(path, row) if row is not None else None
+    return _HARNESS_WF[key]
+
+
+def _harness_case_light(file):
+    """Causa ordenada con ``seq`` y ``nodeId``, sin la explicación por actuación (para el corpus)."""
+    name = Path(file).name
+    cand = (EXP_DIR / name).resolve()
+    if not name or cand.parent != EXP_DIR.resolve() or not cand.exists():
+        return {"error": f"invalid or unknown case file: {file}"}
+    data = _read_case(cand)
+    ordered = sorted(data.get("actividades") or [], key=lambda a: str(a.get("FechaProvidencia") or ""))
+    data["pasos"] = [dict(a, seq=i, nodeId=_grafo_node(a.get("IdGrafoFlujoEstructura"))) for i, a in enumerate(ordered, 1)]
+    return data
+
+
+def _harness_deps():
+    from pilot.workflow.mapping import match_activity
+    from pilot.xai.activity_explanation import legal_basis
+    from pilot.xai.legal_index import get_index
+    kb = load_kb()
+    if "error" in kb:
+        raise _harness.HarnessError(kb["error"])
+    return _harness.Deps(
+        cases_dir=EXP_DIR, kb=kb, workflow_for=_harness_workflow, load_case=_harness_case_light,
+        load_case_light=_harness_case_light,
+        list_cases=lambda: [p.name for p in EXP_DIR.glob("*.json")], business_days=business_days,
+        match_activity=match_activity, legal_index=get_index(_LAW_PDF) if _LAW_PDF else None,
+        legal_basis=legal_basis, cache_dir=EXP_DIR / ".harness_cache" / "ocr", log=bitacora_log)
+
+
+def _harness_call(fn, *args, **kwargs):
+    try:
+        return fn(_harness_deps(), *args, **kwargs)
+    except _harness.HarnessError as exc:
+        return JSONResponse(status_code=400, content={"error": str(exc)})
+
+
+def _harness_file(file):
+    return Path(file or "").name if file else ""
+
+
+@app.get("/api/harness/estado", summary="Harness XAI · estado, versión y garantías", tags=["Harness XAI"])
+def get_harness_estado():
+    return _harness_call(_harness.status)
+
+
+@app.get("/api/harness/causa", summary="Harness XAI · trayectoria BPMN de la causa, cortes y etapa desbloqueable", tags=["Harness XAI"])
+def get_harness_causa(file: str = ""):
+    if not _harness_file(file):
+        return JSONResponse(status_code=400, content={"error": "indique la causa (file)"})
+    return _harness_call(_harness.case_overview, _harness_file(file))
+
+
+@app.get("/api/harness/documentos", summary="Harness XAI · análisis por PDF (texto nativo u OCR, fechas, acto, vínculo)", tags=["Harness XAI"])
+def get_harness_documentos(file: str = "", ocr: int = 1):
+    if not _harness_file(file):
+        return JSONResponse(status_code=400, content={"error": "indique la causa (file)"})
+    return _harness_call(_harness.case_documents, _harness_file(file), ocr=bool(ocr))
+
+
+@app.get("/api/harness/opciones", summary="Harness XAI · opciones ordenadas y explicadas en el punto de decisión", tags=["Harness XAI"])
+def get_harness_opciones(file: str = "", modo: str = "validacion", corte: str = "", fecha: str = "", limite: int = 15):
+    if not _harness_file(file):
+        return JSONResponse(status_code=400, content={"error": "indique la causa (file)"})
+    return _harness_call(_harness.options, _harness_file(file), modo, corte or None, fecha or None,
+                         limit=max(1, min(int(limite), 200)))
+
+
+@app.post("/api/harness/ejecutar", summary="Harness XAI · evalúa la opción del juez, redacta la providencia y la compara", tags=["Harness XAI"])
+def post_harness_ejecutar(request: Request, file: str = "", modo: str = "validacion", opcion: str = "",
+                          corte: str = "", fecha: str = "", ocr: int = 0):
+    if not _harness_file(file) or not opcion:
+        return JSONResponse(status_code=400, content={"error": "indique la causa (file) y la opción (opcion)"})
+    actor = getattr(principal_of(request), "subject", "") or "harness"
+    return _harness_call(_harness.run, _harness_file(file), modo, opcion, corte or None, fecha or None,
+                         ocr=bool(ocr), actor=actor)
+
+
+@app.get("/api/harness/evaluacion", summary="Harness XAI · validación en lote (cada corte de cada causa)", tags=["Harness XAI"])
+def get_harness_evaluacion(causas: str = ""):
+    files = [_harness_file(c if c.endswith(".json") else c + ".json") for c in causas.split(",") if c.strip()]
+    return _harness_call(_harness.evaluate, files or sorted(p.name for p in EXP_DIR.glob("*.json")))
+
+
 # ── Raíz de composición del piloto (módulo 06) ─────────────────────────────
 # El motor de reglas COGEP existente se conecta como adaptador del puerto del
 # orquestador; el piloto instala su gateway Zero Trust, la API v1 y el BFF OIDC.
-_LAW_PDF = next(iter(sorted((DATA_DIR / "law").glob("*COGEP*.pdf"))), None) if (DATA_DIR / "law").exists() else None
 workflow_ports.configure(
     rule_engine=razonar_expediente,
     knowledge_loader=load_kb,

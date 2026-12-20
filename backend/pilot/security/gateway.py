@@ -58,6 +58,13 @@ LEGACY_RULES: tuple[Rule, ...] = (
     _r("GET", "/api/adaptativo/drift", Perm.CASE_READ, "file"),
     _r("GET", "/api/adaptativo/alertas", Perm.CASE_READ, "file"),
     _r("GET", "/api/eval/causa", Perm.CASE_READ, "file"),
+    # Harness XAI: lectura acotada a la causa asignada; ejecutar exige además permiso de evaluación.
+    _r("GET", "/api/harness/causa", Perm.CASE_READ, "file"),
+    _r("GET", "/api/harness/documentos", Perm.CASE_READ, "file"),
+    _r("GET", "/api/harness/opciones", Perm.CASE_READ, "file"),
+    _r("POST", "/api/harness/ejecutar", Perm.WORKFLOW_EVALUATE, "file"),
+    _r("GET", "/api/harness/evaluacion", Perm.RESEARCH_READ),
+    _r("GET", "/api/harness/estado", Perm.WORKFLOW_READ),
     _r("POST", "/api/cogep/chat", Perm.CASE_READ),          # causa en el cuerpo: se valida en el handler
     _r("POST", "/api/cogep/analisis", Perm.WORKFLOW_EVALUATE),
     _r("POST", "/api/cogep/juicio-pdf", Perm.WORKFLOW_EVALUATE),

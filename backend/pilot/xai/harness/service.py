@@ -1,0 +1,531 @@
+"""Orquestación del Harness XAI: estado de la causa, opciones, ejecución y evaluación en lote.
+
+Modo 1 «validacion»: se corta la causa en una etapa (o tras una actuación) y se ocultan las
+actuaciones posteriores. El juez elige una opción de la etapa siguiente o del catálogo
+transversal; el harness la evalúa, redacta la providencia y la compara con la real.
+
+Modo 2 «continuacion»: la causa se toma completa; se desbloquea la etapa siguiente a la más
+avanzada. Si existe un documento posterior que corresponda a la opción, se compara con él;
+si no, la confianza se calcula con los antecedentes, la norma y el corpus.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable
+
+from . import HARNESS_ID, HARNESS_VERSION
+from .catalog import FINAL_FAMILIES, catalog_hash, family_of
+from .compare import compare
+from .dates import find_dates, fold
+from .documents import analyze_case, public
+from .drafting import AVISO, draft
+from .flow import ProcessModel, Step, norm_label
+from .ranking import Corpus, CaseState, evaluate_check, months_between, rank, why
+
+ACCEPTANCE = 0.70
+MODES = ("validacion", "continuacion")
+
+
+@dataclass
+class Deps:
+    """Dependencias que inyecta la aplicación (sin estado global en el módulo)."""
+    cases_dir: Path
+    kb: dict
+    workflow_for: Callable[[str], dict | None]            # código de flujo → grafo BPMN normalizado
+    load_case: Callable[[str], dict]                      # archivo → expediente con «pasos»
+    list_cases: Callable[[], list[str]]
+    business_days: Callable[[datetime, datetime], int]
+    match_activity: Callable
+    legal_index: Any = None
+    legal_basis: Callable[[str, Any], dict | None] | None = None
+    cache_dir: Path | None = None
+    log: Callable[..., None] | None = None
+    today: Callable[[], date] = date.today
+    load_case_light: Callable[[str], dict] | None = None   # sin enriquecimientos, para el corpus
+
+
+class HarnessError(ValueError):
+    pass
+
+
+_CORPUS: dict[str, tuple[str, Corpus]] = {}
+_DOCS: dict[tuple, dict] = {}
+_DOCS_MAX = 8
+
+
+def _case_number(data: dict, file: str) -> str:
+    return re.sub(r"\W", "", str(data.get("juicio") or Path(file).stem))
+
+
+def _flow_code(pasos: list[dict]) -> str:
+    for p in pasos:
+        g = str(p.get("IdGrafoFlujoEstructura") or "")
+        if "-" in g and g.split("-", 1)[0].isdigit():
+            return g.split("-", 1)[0]
+    return ""
+
+
+def model_for(deps: Deps, data: dict) -> ProcessModel:
+    code = _flow_code(data.get("pasos") or [])
+    wf = deps.workflow_for(code) if code else None
+    if not wf or "error" in wf:
+        raise HarnessError(f"No hay flujo BPMN para el procedimiento {code or 'desconocido'} de esta causa.")
+    return ProcessModel(wf)
+
+
+def corpus_for(deps: Deps, model: ProcessModel, code: str) -> Corpus:
+    files = sorted(deps.list_cases())
+    stamp = hashlib.sha256("|".join(f"{f}:{(deps.cases_dir / f).stat().st_mtime_ns}" for f in files
+                                    if (deps.cases_dir / f).exists()).encode()).hexdigest()
+    cached = _CORPUS.get(code)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    cases = []
+    for f in files:
+        try:
+            d = (deps.load_case_light or deps.load_case)(f)
+        except Exception:
+            continue
+        if not isinstance(d, dict) or "error" in d or _flow_code(d.get("pasos") or []) != code:
+            continue
+        cases.append((f, model.trace(d.get("pasos") or [])))
+    corpus = Corpus.build(cases, model)
+    _CORPUS[code] = (stamp, corpus)
+    return corpus
+
+
+def _documents(deps: Deps, number: str, pasos: list[dict], ocr: bool) -> dict:
+    """Análisis documental en memoria mientras no cambien los archivos de la causa ni la caché OCR."""
+    folder = deps.cases_dir / number
+    files = sorted(folder.iterdir()) if folder.is_dir() else []
+    key = (number, ocr, tuple((f.name, f.stat().st_size, f.stat().st_mtime_ns) for f in files if f.is_file()),
+           _digest([(p.get("seq"), p.get("NombreProvidencia"), str(p.get("FechaProvidencia"))) for p in pasos]))
+    if key in _DOCS:
+        return _DOCS[key]
+    result = _analyze(deps, number, pasos, ocr)
+    if not ocr or not result["resumen"]["paginas_pendientes_ocr"]:
+        if len(_DOCS) >= _DOCS_MAX:
+            _DOCS.pop(next(iter(_DOCS)))
+        _DOCS[key] = result
+    return result
+
+
+def _analyze(deps: Deps, number: str, pasos: list[dict], ocr: bool) -> dict:
+    return analyze_case(deps.cases_dir / number, case_number=number, pasos=pasos, acts=deps.kb.get("actos", []),
+                        index=deps.legal_index, cache_dir=deps.cache_dir, ocr=ocr, match_activity=deps.match_activity)
+
+
+def _texts_by_seq(docs: dict, pasos: list[dict] | None = None) -> dict[int, tuple[str, str]]:
+    """Mejor texto disponible por actuación: PDF propio, texto de la providencia en el JSON de la causa
+    (ProvidenciaTexto) y, en último caso, el expediente electrónico."""
+    out: dict[int, tuple[str, str]] = {}
+    for d in docs["documentos"]:
+        link = d.get("actuacion_vinculada")
+        if link and link.get("relacion") == "documento_de" and len(d["_texto"].strip()) > 40:
+            if link["seq"] not in out or d["tipo_documental"] not in ("boleta_citacion",):
+                out[link["seq"]] = (d["_texto"], d["archivo"])
+    for p in pasos or []:
+        text = p.get("ProvidenciaTexto")
+        if p.get("seq") is not None and p["seq"] not in out and isinstance(text, str) and len(text.strip()) > 40:
+            out[p["seq"]] = (text, "texto de la providencia (SATJE)")
+    for e in docs["expediente_electronico"]:
+        if e.get("seq") and e["seq"] not in out and len(e["texto"]) > 40:
+            out[e["seq"]] = (e["texto"], "expediente electrónico (SATJE)")
+    return out
+
+
+def _state(steps: list[Step], docs: dict, texts: dict, reference: date, deps: Deps) -> CaseState:
+    seqs = {s.seq for s in steps}
+    before = [d for d in docs["documentos"]
+              if ((d.get("actuacion_vinculada") or {}).get("seq") in seqs)
+              or (not d.get("actuacion_vinculada") and ((d.get("fecha_pronunciamiento") or d.get("fecha_nombre_archivo") or {}).get("fecha") or "9999") <= reference.isoformat()
+                  and d["tipo_documental"] not in ("expediente_electronico",))
+              or d.get("demanda")                         # la petición inicial antecede a todo corte
+              # el acta del citador es anterior a la razón que la recibe: cuenta por su propia fecha
+              or (d["tipo_documental"] == "boleta_citacion"
+                  and ((d.get("fecha_pronunciamiento") or {}).get("fecha") or "9999") <= reference.isoformat())
+              or ((d.get("contestacion") or {}).get("fecha_recepcion") or "9999") <= reference.isoformat()]
+    return CaseState(steps=steps, docs=before, texts={k: v[0] for k, v in texts.items() if k in seqs},
+                     reference=reference, business_days=deps.business_days, materia=docs["partes"].get("materia", ""))
+
+
+def _evidence_texts(state: CaseState, texts: dict) -> list[tuple[str, str]]:
+    out = [(texts[s.seq][1], texts[s.seq][0]) for s in state.steps[-12:] if s.seq in texts]
+    return list(reversed(out))
+
+
+def _scenario(deps: Deps, file: str, modo: str, corte: str | None, fecha: str | None, ocr: bool) -> dict:
+    if modo not in MODES:
+        raise HarnessError("modo debe ser «validacion» o «continuacion».")
+    data = deps.load_case(file)
+    if not isinstance(data, dict) or "error" in data:
+        raise HarnessError(f"Causa inválida o desconocida: {file}")
+    pasos = data.get("pasos") or []
+    number = _case_number(data, file)
+    model = model_for(deps, data)
+    code = _flow_code(pasos)
+    steps = model.trace(pasos)
+    reached = model.reached(steps)
+    if modo == "validacion":
+        if not corte:
+            raise HarnessError("El modo validación necesita un corte: una etapa («1.4») o una actuación («seq:21»).")
+        if str(corte).startswith("seq:"):
+            try:
+                cut = int(str(corte)[4:])
+            except ValueError:
+                raise HarnessError("Corte por actuación inválido: use «seq:<número>».")
+            if not 0 < cut < len(steps):
+                raise HarnessError(f"El corte debe dejar actuaciones posteriores (1–{len(steps) - 1}).")
+            cut_stage = model.reached(steps[:cut])
+        else:
+            cut_stage = model.find_stage(corte)
+            if cut_stage is None:
+                raise HarnessError(f"La etapa {corte} no existe en el flujo {model.codigo}.")
+            if reached is None or cut_stage > reached:
+                raise HarnessError(f"La causa no llegó a la etapa {corte}; la más avanzada es {model.stage_num(reached) or 'ninguna'}.")
+            cut = model.cut_at_stage(steps, cut_stage)
+        if cut >= len(steps):
+            raise HarnessError("No hay actuaciones decisivas posteriores al corte: use el modo continuación.")
+        hidden = steps[cut:]
+        real_next = model.next_decisive(steps, cut)
+        reference = date.fromisoformat(fecha) if fecha else date.fromisoformat((real_next or hidden[0]).fecha)
+        unlocked = (cut_stage + 1) if cut_stage is not None and cut_stage + 1 < len(model.stages) else None
+    else:
+        cut, cut_stage, hidden, real_next = len(steps), reached, [], None
+        reference = date.fromisoformat(fecha) if fecha else deps.today()
+        unlocked = (reached + 1) if reached is not None and reached + 1 < len(model.stages) else None
+    docs = _documents(deps, number, pasos, ocr)
+    texts = _texts_by_seq(docs, pasos)
+    state = _state(steps[:cut], docs, texts, reference, deps)
+    return {"data": data, "pasos": pasos, "number": number, "model": model, "code": code, "steps": steps,
+            "reached": reached, "cut": cut, "cut_stage": cut_stage, "hidden": hidden, "real_next": real_next,
+            "reference": reference, "unlocked": unlocked, "docs": docs, "texts": texts, "state": state}
+
+
+def _context(sc: dict, option: dict) -> dict:
+    st: CaseState = sc["state"]
+    docs = sc["docs"]
+    final = st.final_resolution()
+    eje = st.last("ejecutoria", "ejecutoria_superior")
+    useful = [s for s in st.steps if s.tipo.upper().startswith(("AUTO", "RESOLUCION", "SENTENCIA"))]
+    last_useful = max(useful, key=lambda s: (s.fecha, s.seq)) if useful else None
+    inact = None
+    for s in reversed(st.steps):
+        text = st.texts.get(s.seq, "")
+        if re.search(r"han\s+transcurrido\s+(?:mas|m[aá]s)\s+de\s+(?:6|seis)\s+meses", fold(text)):
+            inact = s
+            break
+    quotes = {}
+    for art in option.get("articulos") or []:
+        basis = sc["deps"].legal_basis(art, sc["deps"].legal_index) if sc["deps"].legal_basis else None
+        if basis and (basis.get("texto") or basis.get("cita")):
+            quotes[art] = basis
+    for extra in ("Art. 245", "Art. 246", "Art. 371", "Art. 233", "Art. 234", "Art. 89"):
+        if extra not in quotes and sc["deps"].legal_basis:
+            basis = sc["deps"].legal_basis(extra, sc["deps"].legal_index)
+            if basis and basis.get("texto"):
+                quotes[extra] = basis
+    partes = docs.get("partes", {})
+    actas = [d for d in st.docs if d.get("acta_resumen")]
+    acta = max(actas, key=lambda d: (d.get("acta_resumen") or {}).get("fecha") or "")["acta_resumen"] if actas else None
+    # La sentencia resume la petición inicial: la demanda más antigua que no sea aclaración o complemento.
+    claims = sorted((d["demanda"] for d in st.docs if d.get("demanda")),
+                    key=lambda c: (c.get("complemento", False), c.get("fecha_recepcion") or "9999"))
+    dem = claims[0] if claims else None
+    answers = sorted((d["contestacion"] for d in st.docs if d.get("contestacion")),
+                     key=lambda c: c.get("fecha_recepcion") or "9999")
+    citation = _citation_context(sc, partes, answers[0] if answers else None)
+    hearing = _hearing_call(st)
+    failed = [d["citacion_fallida"] for d in st.docs if (d.get("citacion_fallida") or {}).get("fecha")]
+    return {"acta": acta, "demanda": dem, "contestacion": answers[0] if answers else None, "citacion": citation, "audiencia_convocada": hearing, "citacion_fallida": max(failed, key=lambda c: c["fecha"]) if failed else None, "procedimiento": partes.get("procedimiento") or sc["model"].nombre, "juicio": sc["number"], "judicatura": docs.get("judicatura"), "ciudad": docs.get("ciudad"),
+            "fecha": sc["reference"], "actor": partes.get("actor"), "demandado": partes.get("demandado"),
+            "materia": partes.get("materia"), "asunto": partes.get("asunto"),
+            "final": {"seq": final.seq, "fecha": final.fecha, "nombre": final.nombre, "familia": final.family["id"]} if final else None,
+            "texto_resolucion": st.texts.get(final.seq, "") if final else "",
+            "ejecutoria": {"fecha": eje.fecha, "seq": eje.seq} if eje else None,
+            "ultima_util": {"fecha": last_useful.fecha, "seq": last_useful.seq} if last_useful else None,
+            "razon_inactividad": {"fecha": inact.fecha, "seq": inact.seq} if inact else None,
+            "meses_inactividad": months_between(date.fromisoformat(last_useful.fecha), sc["reference"]) if last_useful else None,
+            "citas": quotes}
+
+
+ANSWER_TERMS = ((r"ninez|adolescencia", 10, "Art. 333"), (r"sumario", 15, "Art. 333"), (r"ordinario", 30, "Art. 291"))
+
+
+def _add_business_days(deps: Deps, start: date, n: int) -> date:
+    a = datetime.combine(start, datetime.min.time())
+    cur = start
+    for _ in range(n * 3 + 30):
+        cur += timedelta(days=1)
+        if deps.business_days(a, datetime.combine(cur, datetime.min.time())) >= n:
+            return cur
+    return cur
+
+
+def _hearing_call(st: CaseState) -> dict | None:
+    """Fecha y hora de la audiencia única señaladas en la última convocatoria anterior al corte."""
+    calls = [s for s in st.steps if s.family["id"] == "convocatoria" or re.search(r"convoca", fold(s.nombre))]
+    for step in reversed(calls):
+        # En una convocatoria la única fecha futura respecto de su propia emisión es la de la audiencia.
+        for d in find_dates(st.texts.get(step.seq, "")):
+            if d["fecha"] > step.fecha[:10] and d.get("rol") != "referencia_normativa":
+                return {"fecha": d["fecha"], "hora": d.get("hora"), "seq": step.seq}
+    return None
+
+
+def _citation_context(sc: dict, partes: dict, answer: dict | None) -> dict | None:
+    """Última citación realizada antes del corte y término para contestar según el procedimiento."""
+    acts = [d["citacion"] for d in sc["state"].docs if d.get("citacion") and d["citacion"].get("fecha")]
+    if not acts:
+        return None
+    cit = max(acts, key=lambda c: c["fecha"])
+    out = dict(cit)
+    kind = fold(f"{partes.get('procedimiento') or ''} {partes.get('materia') or ''} {sc['model'].nombre or ''}")
+    term = next(((days, art) for rx, days, art in ANSWER_TERMS if re.search(rx, kind)), None)
+    if term:
+        due = _add_business_days(sc["deps"], date.fromisoformat(cit["fecha"]), term[0])
+        out.update(termino_contestacion=term[0], articulo_termino=term[1], vence=due.isoformat(),
+                   vencido=sc["reference"] > due)
+        filed = (answer or {}).get("fecha_recepcion")
+        out["contestacion_en_termino"] = (filed <= due.isoformat()) if filed else None
+    return out
+
+
+def _real_reference(sc: dict, option: dict) -> dict | None:
+    """Documento real con el que se compara: la misma opción después del corte o, si no, la decisión real."""
+    fam = option["familia"]
+    candidates = [s for s in sc["hidden"] if s.node_id == option["nodeId"]
+                  or norm_label(s.label) == norm_label(option["actividad"]) or s.family["id"] == fam]
+    same = candidates[0] if candidates else None
+    target, relation = (same, "misma_opcion") if same else (sc["real_next"], "decision_real_distinta")
+    if sc["hidden"] == [] or target is None:
+        # Modo continuación: un documento de la causa posterior al último paso que corresponda a la opción.
+        last_date = sc["steps"][-1].fecha if sc["steps"] else ""
+        for d in sc["docs"]["documentos"]:
+            when = (d.get("fecha_pronunciamiento") or d.get("fecha_nombre_archivo") or {}).get("fecha") or ""
+            if when > last_date and family_of(d["archivo"])["id"] == fam and len(d["_texto"].strip()) > 40:
+                return {"relacion": "documento_posterior", "fuente": d["archivo"], "texto": d["_texto"], "fecha": when,
+                        "familia": fam, "seq": None, "nombre": d["archivo"]}
+        return None
+    text, source = sc["texts"].get(target.seq, (None, None))
+    if not text:
+        return {"relacion": relation, "fuente": None, "texto": None, "fecha": target.fecha, "familia": target.family["id"],
+                "seq": target.seq, "nombre": target.nombre, "actividad_bpmn": target.node_label}
+    return {"relacion": relation, "fuente": source, "texto": text, "fecha": target.fecha, "familia": target.family["id"],
+            "seq": target.seq, "nombre": target.nombre, "actividad_bpmn": target.node_label}
+
+
+def _confidence(option: dict, ranked: list[dict]) -> dict:
+    """Confianza sin documento real: sustento de la opción y margen frente a la siguiente."""
+    best = ranked[0]
+    others = [o for o in ranked if o["nodeId"] != option["nodeId"]]
+    margin = option["puntaje"] - (others[0]["puntaje"] if others else 0)
+    return {"confianza": option["puntaje"], "componentes": option["componentes"], "pesos": option["pesos"],
+            "margen_sobre_siguiente": round(margin, 4), "es_la_mejor": option["nodeId"] == best["nodeId"],
+            "base": "antecedentes, precondiciones legales, flujo BPMN y corpus (sin documento real para comparar)"}
+
+
+def _verdict(option: dict, ranked: list[dict]) -> str:
+    best = ranked[0]
+    if option["nodeId"] == best["nodeId"] or option["puntaje"] >= best["puntaje"] - 0.02:
+        return "optima"
+    if option["procede"] and option["puntaje"] >= 0.5:
+        return "admisible"
+    return "no_recomendada"
+
+
+def _digest(obj: Any) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+
+
+# ── API del servicio ──────────────────────────────────────────────────────────────
+
+def status(deps: Deps) -> dict:
+    return {"componente": "Harness XAI", "id": HARNESS_ID, "version": HARNESS_VERSION, "modos": list(MODES),
+            "modelos_de_lenguaje": "ninguno: reglas, plantillas y estadística descriptiva reproducibles",
+            "catalogo_hash": catalog_hash(), "umbral_aceptacion": ACCEPTANCE,
+            "ocr": "Tesseract local (spa) con caché por hash", "aviso": AVISO}
+
+
+def case_overview(deps: Deps, file: str, *, ocr: bool = False) -> dict:
+    data = deps.load_case(file)
+    if not isinstance(data, dict) or "error" in data:
+        raise HarnessError(f"Causa inválida o desconocida: {file}")
+    model = model_for(deps, data)
+    steps = model.trace(data.get("pasos") or [])
+    reached = model.reached(steps)
+    cuts = []
+    for idx in range(reached + 1 if reached is not None else 0):
+        cut = model.cut_at_stage(steps, idx)
+        nxt = model.next_decisive(steps, cut)
+        if nxt:
+            cuts.append({"corte": model.stage_num(idx), "etapa": model.stage_name(idx), "antecedentes": cut,
+                         "siguiente_real": {"seq": nxt.seq, "nombre": nxt.nombre, "actividad_bpmn": nxt.node_label,
+                                            "etapa": model.stage_name(nxt.stage_idx)}})
+    unlocked = (reached + 1) if reached is not None and reached + 1 < len(model.stages) else None
+    return {"causa": _case_number(data, file), "flujo": model.codigo, "procedimiento": model.nombre,
+            "etapas": [{"numero": model.stage_num(i), "nombre": model.stage_name(i)} for i in range(len(model.stages))],
+            "etapa_alcanzada": model.stage_name(reached), "trayectoria": [s.public(model) for s in steps],
+            "modo_validacion": {"cortes_disponibles": cuts},
+            "modo_continuacion": {"etapa_desbloqueada": model.stage_name(unlocked),
+                                  "nota": None if unlocked is not None else "La causa está en la última etapa: se ofrecen las actividades pendientes de esa etapa y el catálogo transversal."}}
+
+
+def case_documents(deps: Deps, file: str, *, ocr: bool = True) -> dict:
+    data = deps.load_case(file)
+    if not isinstance(data, dict) or "error" in data:
+        raise HarnessError(f"Causa inválida o desconocida: {file}")
+    number = _case_number(data, file)
+    docs = _documents(deps, number, data.get("pasos") or [], ocr)
+    return {"causa": number, "resumen": docs["resumen"], "partes": docs["partes"], "judicatura": docs["judicatura"],
+            "ciudad": docs["ciudad"], "documentos": [public(d) for d in docs["documentos"]],
+            "expediente_electronico": [{k: v for k, v in e.items() if k != "texto"} | {"caracteres": len(e["texto"])}
+                                       for e in docs["expediente_electronico"]]}
+
+
+def _ranked(model: ProcessModel, sc: dict, corpus: Corpus, file: str) -> list[dict]:
+    ranked = rank(model, sc["state"], corpus=corpus, case_name=file, cut_stage=sc["cut_stage"], unlocked=sc["unlocked"],
+                  evidence_texts=_evidence_texts(sc["state"], sc["texts"]))
+    if not ranked:
+        raise HarnessError("El flujo de esta causa no ofrece actividades en este punto del proceso "
+                           "(ni en la etapa desbloqueada ni en el catálogo transversal).")
+    return ranked
+
+
+def options(deps: Deps, file: str, modo: str, corte: str | None = None, fecha: str | None = None,
+            limit: int = 15, ocr: bool = False) -> dict:
+    sc = _scenario(deps, file, modo, corte, fecha, ocr)
+    sc["deps"] = deps
+    model: ProcessModel = sc["model"]
+    corpus = corpus_for(deps, model, sc["code"])
+    ranked = _ranked(model, sc, corpus, file)
+    best = ranked[0]
+    for o in ranked[:limit]:
+        o["por_que"] = why(o, best, model.codigo)
+    return {"causa": sc["number"], "modo": modo, "corte": corte, "fecha_decision": sc["reference"].isoformat(),
+            "etapa_corte": model.stage_name(sc["cut_stage"]), "etapa_desbloqueada": model.stage_name(sc["unlocked"]),
+            "antecedentes": [s.public(model) for s in sc["state"].steps],
+            "ocultas": len(sc["hidden"]), "opciones": ranked[:limit],
+            "resto": [{"nodeId": o["nodeId"], "actividad": o["actividad"], "puntaje": o["puntaje"], "grupo": o["grupo"]}
+                      for o in ranked[limit:]],
+            "recomendada": {"nodeId": best["nodeId"], "actividad": best["actividad"], "puntaje": best["puntaje"]}}
+
+
+def run(deps: Deps, file: str, modo: str, opcion: str, corte: str | None = None, fecha: str | None = None,
+        ocr: bool = False, actor: str = "harness") -> dict:
+    sc = _scenario(deps, file, modo, corte, fecha, ocr)
+    sc["deps"] = deps
+    model: ProcessModel = sc["model"]
+    corpus = corpus_for(deps, model, sc["code"])
+    ranked = _ranked(model, sc, corpus, file)
+    option = next((o for o in ranked if o["nodeId"] == opcion), None)
+    if option is None:
+        raise HarnessError("La opción elegida no está disponible en este punto del proceso "
+                           "(solo la etapa desbloqueada y el catálogo transversal).")
+    best = ranked[0]
+    option["por_que"] = why(option, best, model.codigo)
+    ctx = _context(sc, option)
+    providencia = draft(option, ctx)
+    reference = _real_reference(sc, option)
+    comparison = None
+    if reference and reference.get("texto"):
+        comparison = compare(providencia["secciones"]["cuerpo"] + "\n" + providencia["secciones"]["encabezado"],
+                             reference["texto"], family=option["familia"], real_family=reference["familia"],
+                             real_date=reference.get("fecha"), draft_date=providencia["fecha"], ctx=ctx,
+                             business_days=deps.business_days, index=deps.legal_index)
+    confidence = _confidence(option, ranked)
+    metric = comparison["efectividad"] if comparison else confidence["confianza"]
+    result = {
+        "causa": sc["number"], "modo": modo, "corte": corte, "fecha_decision": sc["reference"].isoformat(),
+        "etapa_corte": model.stage_name(sc["cut_stage"]), "etapa_desbloqueada": model.stage_name(sc["unlocked"]),
+        "antecedentes": {"actuaciones": len(sc["state"].steps), "documentos_analizados": len(sc["state"].docs),
+                         "con_texto": len(sc["state"].texts), "ultima": sc["state"].steps[-1].public(model) if sc["state"].steps else None,
+                         "resumen_documental": sc["docs"]["resumen"]},
+        "opcion": option, "veredicto": _verdict(option, ranked),
+        "recomendada": {k: best[k] for k in ("nodeId", "actividad", "puntaje", "familia")},
+        "alternativas": [{k: o[k] for k in ("nodeId", "actividad", "puntaje", "grupo", "procede")} for o in ranked[:8]],
+        "providencia": providencia,
+        "referencia_real": {k: v for k, v in (reference or {}).items() if k != "texto"} or None,
+        "texto_real": (reference or {}).get("texto"),
+        "comparacion": comparison, "confianza": confidence,
+        "metrica": {"tipo": "efectividad" if comparison else "confianza", "valor": round(metric, 4),
+                    "umbral": ACCEPTANCE, "aceptada": metric >= ACCEPTANCE},
+        "trazabilidad": {"harness": f"{HARNESS_ID}@{HARNESS_VERSION}", "catalogo_hash": catalog_hash(),
+                         "documentos": sorted({d["sha256"] for d in sc["state"].docs if d.get("sha256")}),
+                         "sin_llm": True},
+    }
+    result["trazabilidad"]["resultado_hash"] = _digest({k: result[k] for k in ("causa", "modo", "corte", "opcion", "providencia", "comparacion")})
+    if deps.log:
+        try:
+            deps.log(actor=f"sistema/{HARNESS_ID}", accion="harness_xai",
+                     detalle=(f"causa={sc['number']} modo={modo} corte={corte or '-'} opcion={option['actividad']} "
+                              f"metrica={result['metrica']['tipo']}:{metric:.3f} hash={result['trazabilidad']['resultado_hash'][:12]}"),
+                     refs=["/api/harness/ejecutar"], tipo="sistema")
+        except Exception:
+            pass
+    return result
+
+
+def evaluate(deps: Deps, files: list[str], *, ocr: bool = False) -> dict:
+    """Modo validación sobre cada corte disponible de cada causa: el juez elige la opción real."""
+    rows = []
+    for f in files:
+        try:
+            overview = case_overview(deps, f)
+        except Exception as exc:          # una causa defectuosa no detiene la evaluación: queda registrada
+            rows.append({"causa": f, "error": f"{type(exc).__name__}: {exc}"})
+            continue
+        for cut in overview["modo_validacion"]["cortes_disponibles"]:
+            try:
+                opts = options(deps, f, "validacion", cut["corte"], ocr=ocr, limit=200)
+            except Exception as exc:
+                rows.append({"causa": f, "corte": cut["corte"], "error": f"{type(exc).__name__}: {exc}"})
+                continue
+            real = cut["siguiente_real"]
+            ranked = opts["opciones"] + opts["resto"]
+            pos = next((i for i, o in enumerate(ranked, 1) if norm_label(o["actividad"]) == norm_label(real["actividad_bpmn"] or real["nombre"])), None)
+            chosen = ranked[pos - 1] if pos else None
+            real_family = family_of(real["actividad_bpmn"] or real["nombre"])["id"]
+            best_family = ranked[0]["familia"] if ranked else None
+            row = {"causa": overview["causa"], "flujo": overview["flujo"], "corte": cut["corte"],
+                   "real": real["actividad_bpmn"] or real["nombre"], "familia_real": real_family,
+                   "recomendada": opts["recomendada"]["actividad"], "familia_recomendada": best_family,
+                   "posicion_real": pos, "top1": pos == 1, "top3": bool(pos and pos <= 3),
+                   "top1_familia": best_family == real_family, "en_opciones": pos is not None}
+            if chosen:
+                try:
+                    res = run(deps, f, "validacion", chosen["nodeId"], cut["corte"], ocr=ocr, actor="evaluacion")
+                except HarnessError as exc:
+                    rows.append({**row, "error": str(exc)})
+                    continue
+                row.update(metrica=res["metrica"]["tipo"], valor=res["metrica"]["valor"], aceptada=res["metrica"]["aceptada"],
+                           efectividad=(res["comparacion"] or {}).get("efectividad"), confianza=res["confianza"]["confianza"],
+                           componentes=(res["comparacion"] or {}).get("componentes"), fuente_real=(res["referencia_real"] or {}).get("fuente"))
+            rows.append(row)
+    ok = [r for r in rows if "error" not in r]
+    eff = [r["efectividad"] for r in ok if r.get("efectividad") is not None]
+    conf = [r["confianza"] for r in ok if r.get("confianza") is not None]
+    def mean(v):
+        return round(sum(v) / len(v), 4) if v else None
+    def summary(sub):
+        e = [r["efectividad"] for r in sub if r.get("efectividad") is not None]
+        return {"cortes": len(sub), "top1": mean([1.0 if r["top1"] else 0.0 for r in sub]),
+                "top3": mean([1.0 if r["top3"] else 0.0 for r in sub]),
+                "top1_familia": mean([1.0 if r["top1_familia"] else 0.0 for r in sub]),
+                "real_en_opciones": mean([1.0 if r["en_opciones"] else 0.0 for r in sub]),
+                "efectividad_media": mean(e), "con_documento_real": len(e)}
+    flows = sorted({r["flujo"] for r in ok})
+    return {"cortes_evaluados": len(ok), "errores": len(rows) - len(ok),
+            "por_flujo": {f: summary([r for r in ok if r["flujo"] == f]) for f in flows},
+            "top1_familia": mean([1.0 if r["top1_familia"] else 0.0 for r in ok]),
+            "real_en_opciones": mean([1.0 if r["en_opciones"] else 0.0 for r in ok]),
+            "top1": mean([1.0 if r["top1"] else 0.0 for r in ok]), "top3": mean([1.0 if r["top3"] else 0.0 for r in ok]),
+            "efectividad_media": mean(eff), "con_documento_real": len(eff),
+            "confianza_media": mean(conf), "aceptadas": sum(1 for r in ok if r.get("aceptada")),
+            "umbral": ACCEPTANCE, "filas": rows}

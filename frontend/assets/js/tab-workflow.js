@@ -609,7 +609,7 @@ async function wfLoadCausa(file){
   const info=document.getElementById('wf-causa-info');
   if(!file){
     wfState.highlight=null; wfState.causa=null; wfState.salud=null;
-    ['wf-salud-panel','wf-tech-strip','pilot-panel'].forEach(id=>{ const e=document.getElementById(id); if(e) e.style.display='none'; });
+    ['wf-salud-panel','wf-tech-strip','pilot-panel','hx-panel'].forEach(id=>{ const e=document.getElementById(id); if(e) e.style.display='none'; });
     if(info) info.textContent=''; wfRerenderKeepView(); return;
   }
   try{
@@ -647,6 +647,7 @@ async function wfLoadCausa(file){
 
     wfRerenderKeepView();
     if(typeof window.pilotOnCase==='function') window.pilotOnCase(file);
+    if(typeof window.harnessOnCase==='function') window.harnessOnCase(file);
   }catch(e){ console.error('wfLoadCausa', e); if(info) info.textContent='Error cargando la causa.'; }
 }
 
