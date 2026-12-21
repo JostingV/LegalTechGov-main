@@ -1645,20 +1645,6 @@ def _norm_txt(s):
     s = unicodedata.normalize("NFD", str(s or "").lower())
     return "".join(c for c in s if unicodedata.category(c) != "Mn")
 
-_CHAT_ACTOS = {
-    "act_sentencia":    ["sentencia", "fallo", "resolvio", "resolucion final"],
-    "act_audiencia":    ["audiencia"],
-    "act_citacion":     ["citacion", "citaron", "citar", "cito"],
-    "act_contestacion": ["contestacion", "contesto", "contestar"],
-    "act_calificacion": ["calificacion", "califico", "admision", "admitio", "demanda"],
-    "act_apelacion":    ["apelacion", "apelo", "recurso"],
-    "act_mandamiento":  ["mandamiento", "ejecucion"],
-    "act_embargo":      ["embargo", "apremio"],
-    "act_notificacion": ["notificacion", "notifico"],
-}
-
-_EST_ICON = {"CUMPLE": "✅", "ALERTA": "🟡", "INCUMPLE": "🔴", "NO_EVALUABLE": "⚪"}
-
 def _chat_load(file):
     name = Path(file).name
     cand = (EXP_DIR / name).resolve()
@@ -1669,169 +1655,14 @@ def _chat_load(file):
     data["label"] = label
     return data
 
-def _fmt_regla(r, largo=False):
-    ic = _EST_ICON.get(r["estado"], "•")
-    dias = "" if r["dias"] is None else f" — {r['dias']}/{r['termino_dias']} días hábiles" + (f" (+{r['exceso']})" if r["exceso"] else "")
-    linea = f"{ic} {r['nombre']} ({r['articulo']}): {r['estado']}{dias}"
-    return linea + ("\n   " + r["dictamen"] if largo else "")
-
 def cogep_chat_answer(file, question):
-    q = _norm_txt(question)
-    sug = []
-    if not file:
-        return {"answer": "Primero selecciona una causa en el selector «Causa / Expediente» del diagrama y vuelve a preguntarme.",
-                "intent": "sin_causa", "sugerencias": []}
-    data = _chat_load(file)
-    if data is None:
-        return {"answer": f"No pude abrir el expediente «{file}».", "intent": "error", "sugerencias": []}
-
-    kb = load_kb()
-    j  = razonar_expediente(data)
-    cab = data.get("cabecera", {})
-    acts = sorted(data.get("actividades") or [], key=lambda a: str(a.get("FechaProvidencia") or ""))
-    res  = j.get("resultados", [])
-    evaluadas = [r for r in res if r["estado"] != "NO_EVALUABLE"]
-    hdr = f"📁 {data.get('label','')}\n"
-
-    def has(*kws): return any(k in q for k in kws)
-
-    # 1) saludo / ayuda
-    if has("hola", "buenas", "ayuda", "que puedes", "que sabes", "como funciona") or not q.strip():
-        return {"answer": (f"Hola 👋 Soy el asistente COGEP. Razono sobre la ontología procesal (cogep_kb.json) "
-                           f"y las {len(acts)} actuaciones reales de la causa seleccionada.\n{hdr}"
-                           "Puedo responderte sobre: salud procesal, plazos e incumplimientos, cada acto "
-                           "(sentencia, audiencia, citación…), el juez que tramitó, artículos del COGEP, "
-                           "el historial de actuaciones y la integridad blockchain del expediente."),
-                "intent": "ayuda",
-                "sugerencias": ["¿Cómo está la salud del juicio?", "¿Qué plazos se incumplieron?", "¿Cuándo fue la sentencia?", "¿Quién tramitó la causa?"]}
-
-    # 2) salud / estado general
-    if has("salud", "estado general", "como va", "como esta", "diagnostico", "evaluacion general"):
-        det = "\n".join(_fmt_regla(r) for r in evaluadas) or "Sin términos evaluables."
-        return {"answer": (f"{hdr}⚖ {j.get('resumen','')}\n\nProcedimiento: {j['procedimiento']['nombre']} "
-                           f"({j['procedimiento']['articulos']})\n\n{det}"),
-                "intent": "salud",
-                "sugerencias": ["¿Qué plazos se incumplieron?", "Detalle de la sentencia", "¿La cadena de integridad es válida?"]}
-
-    # 3) incumplimientos / alertas
-    if has("incumpl", "atraso", "retraso", "alerta", "vencid", "fuera de plazo", "demora", "mora"):
-        bad = [r for r in evaluadas if r["estado"] in ("INCUMPLE", "ALERTA")]
-        if not bad:
-            return {"answer": hdr + "✅ No se detectaron incumplimientos ni alertas: todos los términos COGEP evaluados se cumplieron.",
-                    "intent": "incumplimientos", "sugerencias": ["¿Cómo está la salud del juicio?", "Historial de actuaciones"]}
-        det = "\n\n".join(_fmt_regla(r, largo=True) for r in bad)
-        return {"answer": f"{hdr}Se detectaron {len(bad)} término(s) con problemas:\n\n{det}",
-                "intent": "incumplimientos",
-                "sugerencias": ["¿Quién tramitó la causa?", "¿Qué dice el Art. 93?", "¿Cómo está la salud del juicio?"]}
-
-    # 4) plazos / términos (vista completa)
-    if has("plazo", "termino", "cumple", "tiempos"):
-        det = "\n".join(_fmt_regla(r) for r in res)
-        return {"answer": (f"{hdr}Evaluación de términos COGEP ({j['procedimiento']['nombre']}):\n\n{det}\n\n"
-                           "Nota: términos en días hábiles (Art. 73 COGEP). Pregúntame por un acto concreto para ver el dictamen completo."),
-                "intent": "plazos", "sugerencias": ["Detalle de la audiencia", "Detalle de la sentencia", "¿Qué plazos se incumplieron?"]}
-
-    # 5) acto procesal concreto
-    for aid, kws in _CHAT_ACTOS.items():
-        if has(*kws):
-            acto = next((a for a in kb.get("actos", []) if a["id"] == aid), {})
-            ocurr = [a for a in acts if _match_acto(kb, a.get("NombreProvidencia"), a.get("TipoProvidencia"))
-                     and _match_acto(kb, a.get("NombreProvidencia"), a.get("TipoProvidencia"))["id"] == aid]
-            lines = [f"{hdr}🧾 {acto.get('nombre', aid)} — base legal: {acto.get('articulo','')} COGEP"]
-            if ocurr:
-                lines.append(f"\nOcurrencias en el expediente ({len(ocurr)}):")
-                for a in ocurr[:5]:
-                    lines.append(f"• {str(a.get('FechaProvidencia',''))[:10]} — {a.get('NombreProvidencia','')} ({a.get('TipoProvidencia') or 's/t'}) · responsable: {a.get('Login','—')}")
-            else:
-                lines.append("\nEste acto aún no consta en el expediente.")
-            dict_r = [r for r in res if r.get("acto_hasta") == aid or r.get("acto_desde") == aid]
-            for r in dict_r:
-                lines.append("\n⚖ " + _fmt_regla(r, largo=True))
-            return {"answer": "\n".join(lines), "intent": "acto:" + aid,
-                    "sugerencias": ["¿Qué plazos se incumplieron?", "¿Cómo está la salud del juicio?", "Historial de actuaciones"]}
-
-    # 6) juez / responsables
-    if has("juez", "jueza", "juzgador", "quien tramito", "quien tramita", "secretario", "responsable", "judicatura"):
-        users = []
-        for a in acts:
-            u = a.get("Login") or ""
-            if u and u not in users: users.append(u)
-        return {"answer": (f"{hdr}🏛 Judicatura: {cab.get('NombreJudicatura','—')}\n"
-                           f"Usuarios que tramitaron actuaciones ({len(users)}): {', '.join(users) or '—'}\n\n"
-                           "El dictamen de cada término indica el login responsable de la actuación evaluada."),
-                "intent": "juez", "sugerencias": ["¿Qué plazos se incumplieron?", "Detalle de la sentencia"]}
-
-    # 7) artículo N del COGEP
-    import re as _re
-    m = _re.search(r"art\w*\.?\s*(\d+)", q)
-    if m:
-        num = m[1]
-        hits = []
-        for r in kb.get("reglas", []):
-            if num in r["articulo"]:
-                hits.append(f"📖 {r['articulo']} — {r['nombre']} (término: {r['termino_dias']} días hábiles)\n“{r['texto_norma']}”")
-        for a in kb.get("actos", []):
-            if num in str(a.get("articulo","")) and not any(num in h for h in hits):
-                hits.append(f"📖 {a['articulo']} — {a['nombre']}")
-        if hits:
-            return {"answer": hdr + "\n\n".join(hits), "intent": "articulo",
-                    "sugerencias": ["¿Qué plazos se incumplieron?", "¿Cómo está la salud del juicio?"]}
-        return {"answer": f"El Art. {num} no está parametrizado en la base de conocimiento COGEP (cogep_kb.json). "
-                          "Puedes agregarlo editando ese archivo: el razonador y este chat lo usarán automáticamente.",
-                "intent": "articulo", "sugerencias": ["¿Qué dice el Art. 146?", "¿Qué dice el Art. 333?"]}
-
-    # 8) procedimiento / vía procesal
-    if has("procedimiento", "via", "tramite", "sumario", "ordinario", "etapas"):
-        proc = j["procedimiento"]
-        pk = next((p for p in kb.get("procedimientos", []) if p["id"] == proc["id"]), {})
-        etapas = " → ".join(e["nombre"] for e in pk.get("etapas", []))
-        return {"answer": (f"{hdr}La causa se tramita en {proc['nombre']} ({proc['articulos']} COGEP).\n"
-                           f"Materia: {cab.get('Materia','—')} · Acción: {cab.get('Tipo Accion','—')}\n"
-                           f"Etapas del flujo: {etapas}"),
-                "intent": "procedimiento", "sugerencias": ["¿Cómo está la salud del juicio?", "Historial de actuaciones"]}
-
-    # 9) historial / actuaciones
-    if has("historial", "actuacion", "actividades", "providencia", "cuantas", "ultima", "movimientos", "pasos"):
-        last = acts[-3:][::-1]
-        det = "\n".join(f"• {str(a.get('FechaProvidencia',''))[:10]} — {a.get('NombreProvidencia','')}" for a in last)
-        return {"answer": (f"{hdr}El expediente registra {len(acts)} actuaciones.\nÚltimas:\n{det}\n\n"
-                           "Activa «▶ Recorrido» en el diagrama para verlas animadas en orden cronológico."),
-                "intent": "historial", "sugerencias": ["¿Cuándo inició la causa?", "¿Cómo está la salud del juicio?"]}
-
-    # 10) blockchain / integridad
-    if has("blockchain", "integridad", "ledger", "hash", "alterado", "cadena"):
-        l = get_ledger(file)
-        return {"answer": (f"{hdr}⛓ Ledger de integridad: {l.get('longitud')} bloques SHA-256 encadenados.\n"
-                           f"Root: {str(l.get('root',''))[:32]}…\n"
-                           "Cada actuación es un bloque (hash = SHA-256(idx | fecha | data | hash_prev)): alterar una rompe la cadena. "
-                           "Puedes verificarlo en vivo con el botón «✔ Verificar cadena» de la tarjeta Blockchain."),
-                "intent": "blockchain", "sugerencias": ["¿Cómo está la salud del juicio?", "Historial de actuaciones"]}
-
-    # 11) inicio / duración / fechas
-    if has("inicio", "ingreso", "empezo", "duracion", "cuanto lleva", "cuando", "fecha"):
-        fi = str(cab.get("FechaIngreso",""))[:10]
-        fu = str(acts[-1].get("FechaProvidencia",""))[:10] if acts else "—"
-        d1, d2 = _parse_dt_str(cab.get("FechaIngreso")), _parse_dt_str(acts[-1].get("FechaProvidencia")) if acts else None
-        dur = business_days(d1, d2) if d1 and d2 else None
-        return {"answer": (f"{hdr}📅 Ingreso de la causa: {fi}\nÚltima actuación: {fu}"
-                           + (f"\nDuración tramitada: {dur} días hábiles." if dur is not None else "")
-                           + f"\nEstado procesal actual: {cab.get('EstadoProcesal','—')}"),
-                "intent": "fechas", "sugerencias": ["Historial de actuaciones", "¿Qué plazos se incumplieron?"]}
-
-    # 12) materia / sobre qué trata
-    if has("materia", "delito", "trata", "sobre que", "tipo de juicio", "asunto"):
-        return {"answer": (f"{hdr}La causa versa sobre: {cab.get('Delito') or cab.get('Materia','—')}\n"
-                           f"Materia: {cab.get('Materia','—')} · Acción: {cab.get('Tipo Accion','—')} · "
-                           f"Estado: {cab.get('EstadoProcesal','—')}\nJudicatura: {cab.get('NombreJudicatura','—')}"),
-                "intent": "materia", "sugerencias": ["¿En qué procedimiento se tramita?", "¿Cómo está la salud del juicio?"]}
-
-    # fallback
-    return {"answer": ("No encontré esa información en la ontología COGEP ni en el expediente. "
-                       "Prueba preguntarme por: salud del juicio, plazos/incumplimientos, un acto concreto "
-                       "(sentencia, audiencia, citación, contestación…), el juez, un artículo del COGEP, "
-                       "el historial o la integridad blockchain."),
-            "intent": "fallback",
-            "sugerencias": ["¿Cómo está la salud del juicio?", "¿Qué plazos se incumplieron?", "¿Cuándo fue la sentencia?"]}
+    """Asistente COGEP determinista (pilot/cogep_chat.py): expediente, razonador, documentos, Harness XAI y COGEP."""
+    from pilot import cogep_chat
+    deps = cogep_chat.ChatDeps(
+        load_case=_chat_load, reason=razonar_expediente, kb=load_kb,
+        match_act=lambda kb, nombre, tipo: _match_acto(kb, nombre, tipo), business_days=business_days,
+        harness=_harness, harness_deps=_harness_deps, verify_ledger=verify_ledger)
+    return cogep_chat.answer(deps, file, question)
 
 class ChatReq(BaseModel):
     file: str = ""

@@ -858,7 +858,8 @@ function wfPlay(){
 // ════════════════════════════════════════════════════════════════════
 //  CHAT FLOTANTE COGEP — Q&A sobre la causa seleccionada
 // ════════════════════════════════════════════════════════════════════
-const wfChat = { open:false, min:false, greeted:false, lastFile:'' };
+// ── Asistente COGEP (determinista, sin LLM): respuestas con su fuente ──
+const wfChat = { open:false, min:false, file:null, busy:false };
 
 function wfChatEl(id){ return document.getElementById(id); }
 
@@ -866,72 +867,99 @@ function wfChatToggle(){
   const w=wfChatEl('wf-chat'); if(!w) return;
   wfChat.open=!wfChat.open;
   w.style.display = wfChat.open ? 'flex' : 'none';
-  if(wfChat.open){
-    if(wfChat.min) wfChatMin();           // restaurar si estaba minimizado
-    wfChatSync();
-    if(!wfChat.greeted){ wfChat.greeted=true; wfChatAsk('', true); }
-    const inp=wfChatEl('wf-chat-input'); if(inp) setTimeout(()=>inp.focus(),80);
-  }
+  if(!wfChat.open) return;
+  if(wfChat.min) wfChatMin();
+  wfChatSync();
+  const inp=wfChatEl('wf-chat-input'); if(inp) setTimeout(()=>inp.focus(),80);
 }
 function wfChatHide(){ wfChat.open=false; const w=wfChatEl('wf-chat'); if(w) w.style.display='none'; }
 function wfChatMin(){
   const w=wfChatEl('wf-chat'); if(!w) return;
   wfChat.min=!wfChat.min;
   w.classList.toggle('minimized', wfChat.min);
-  const b=wfChatEl('wf-chat-minbtn'); if(b) b.textContent=wfChat.min?'▢':'—';
+  const b=wfChatEl('wf-chat-minbtn'); if(b){ b.textContent=wfChat.min?'▢':'—'; b.setAttribute('aria-label', wfChat.min?'Restaurar':'Minimizar'); }
 }
 
+// La conversación es de una causa: al cambiarla se empieza de nuevo.
 function wfChatSync(){
   const sel=document.getElementById('wf-causa');
+  const file=(sel&&sel.value)||'';
   const lbl=wfChatEl('wf-chat-causa');
-  const file=sel?sel.value:'';
-  if(lbl) lbl.textContent = file ? (sel.options[sel.selectedIndex].text||file) : '— sin causa seleccionada: elígela en el diagrama —';
-  if(file && wfChat.lastFile && file!==wfChat.lastFile){
-    wfChatPush('bot', '📁 Causa cambiada. Ahora respondo sobre: '+(sel.options[sel.selectedIndex].text||file));
+  if(lbl) lbl.textContent = file ? (sel.options[sel.selectedIndex].text||file) : 'Sin causa: elíjala en el diagrama';
+  if(file!==wfChat.file){
+    wfChat.file=file;
+    const box=wfChatEl('wf-chat-msgs'); if(box) box.innerHTML='';
+    wfChatChips([]);
+    if(wfChat.open) wfChatAsk('', true);
   }
-  wfChat.lastFile=file;
   return file;
 }
 
-function wfChatPush(who, text){
-  const box=wfChatEl('wf-chat-msgs'); if(!box) return;
+function wfChatPush(who, text, fuentes){
+  const box=wfChatEl('wf-chat-msgs'); if(!box) return null;
   const d=document.createElement('div');
   d.className='wf-chat-bub '+who;
   d.textContent=text;
+  if(fuentes && fuentes.length){
+    const src=document.createElement('small');
+    src.className='wf-chat-src';
+    src.textContent='Fuente: '+fuentes.join(' · ');
+    d.appendChild(src);
+  }
   box.appendChild(d);
   box.scrollTop=box.scrollHeight;
+  return d;
 }
 
 function wfChatChips(list){
   const c=wfChatEl('wf-chat-chips'); if(!c) return;
-  c.innerHTML=(list||[]).map(s=>`<span class="wf-chat-chip" onclick="wfChatAskChip(this)">${wfEsc(s)}</span>`).join('');
+  c.innerHTML='';
+  (list||[]).forEach(s=>{
+    const b=document.createElement('button');
+    b.type='button'; b.className='wf-chat-chip'; b.textContent=s;
+    b.addEventListener('click',()=>{ const inp=wfChatEl('wf-chat-input'); if(inp) inp.value=s; wfChatSend(); });
+    c.appendChild(b);
+  });
 }
-function wfChatAskChip(el){ const inp=wfChatEl('wf-chat-input'); if(inp) inp.value=el.textContent; wfChatSend(); }
 
 function wfChatSend(){
-  const inp=wfChatEl('wf-chat-input'); if(!inp) return;
+  const inp=wfChatEl('wf-chat-input'); if(!inp || wfChat.busy) return;
   const q=inp.value.trim(); if(!q) return;
   inp.value='';
   wfChatPush('user', q);
   wfChatAsk(q, false);
 }
 
-async function wfChatAsk(question, silentUser){
+function wfChatBusy(on){
+  wfChat.busy=on;
+  ['wf-chat-input','wf-chat-send'].forEach(id=>{ const e=wfChatEl(id); if(e) e.disabled=on; });
+  document.querySelectorAll('#wf-chat-chips button').forEach(b=>{ b.disabled=on; });
+}
+
+async function wfChatAsk(question){
   const file=wfChatSync();
-  const box=wfChatEl('wf-chat-msgs');
-  const typing=document.createElement('div');
-  typing.className='wf-chat-bub bot'; typing.textContent='⏳ razonando sobre la ontología COGEP…';
-  if(box){ box.appendChild(typing); box.scrollTop=box.scrollHeight; }
+  if(!file){ wfChatPush('bot','Elija primero una causa en el selector «Causa / Expediente» del diagrama.'); return; }
+  const typing=wfChatPush('bot typing','Consultando la causa…');
+  wfChatBusy(true);
   try{
-    const r=await fetch('/api/cogep/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({file, question})});
-    const j=await r.json();
-    typing.remove();
-    wfChatPush('bot', j.answer||'Sin respuesta.');
+    const r=await fetch('/api/cogep/chat',{method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json',Accept:'application/json'}, body:JSON.stringify({file, question})});
+    const j=await r.json().catch(()=>({}));
+    if(typing) typing.remove();
+    if(file!==wfChat.file) return;                       // la causa cambió mientras tanto
+    if(!r.ok){
+      wfChatPush('bot', r.status===401 ? 'La sesión expiró: vuelva a iniciar sesión.'
+        : r.status===403 ? 'No tiene acceso a esta causa.' : 'No pude responder ahora ('+(j.detail||r.status)+').');
+      return;
+    }
+    wfChatPush('bot', j.answer||'Sin respuesta.', j.fuentes);
     wfChatChips(j.sugerencias||[]);
   }catch(e){
-    typing.remove();
-    wfChatPush('bot','Error de conexión con el razonador. ¿Está corriendo el backend?');
+    if(typing) typing.remove();
+    wfChatPush('bot','No hay conexión con el servidor. Inténtelo de nuevo.');
+  }finally{
+    wfChatBusy(false);
+    const inp=wfChatEl('wf-chat-input'); if(inp && wfChat.open) inp.focus();
   }
 }
 

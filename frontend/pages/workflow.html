@@ -34,7 +34,7 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
      Va la ÚLTIMA: gana por cascada sin !important. -->
 <link rel="stylesheet" href="../assets/css/controls.css?v=20260917g">
 <!-- Sistema visual propio del modulo 06 (escala tipografica y rejillas). -->
-<link rel="stylesheet" href="../assets/css/workflow.css?v=20261220i">
+<link rel="stylesheet" href="../assets/css/workflow.css?v=20261221a">
 <style>
 /* ── Animaciones flujo procesal (tab 06) + COGEP ─────────────────── */
 @keyframes wfDashMove { to { stroke-dashoffset: -48; } }
@@ -55,18 +55,24 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
 .wf-chat-ico { background:transparent; border:1px solid var(--bdr); border-radius:6px; color:var(--t2);
   width:24px; height:24px; cursor:pointer; font-size:.7rem; line-height:1; }
 .wf-chat-ico:hover { color:var(--t1); border-color:var(--bdr2); }
-.wf-chat-msgs { height:300px; overflow-y:auto; padding:.7rem; display:flex; flex-direction:column; gap:.5rem; }
-.wf-chat-bub { max-width:88%; padding:.5rem .65rem; border-radius:10px; font-size:.64rem; line-height:1.5; white-space:pre-wrap; word-break:break-word; }
+.wf-chat-msgs { height:340px; overflow-y:auto; padding:.7rem; display:flex; flex-direction:column; gap:.5rem; }
+.wf-chat-bub { max-width:90%; padding:.55rem .7rem; border-radius:10px; font-size:13px; line-height:1.55; white-space:pre-wrap; word-break:break-word; }
+.wf-chat-bub.typing { color:var(--t3); font-style:italic; }
+.wf-chat-src { display:block; margin-top:.45rem; padding-top:.35rem; border-top:1px solid var(--bdr); font-size:12px; color:var(--t3); white-space:normal; }
+.wf-chat-title { font-size:14px; font-weight:700; color:var(--t1); }
+.wf-chat-tag { font-size:11px; font-weight:600; color:var(--t3); border:1px solid var(--bdr); border-radius:999px; padding:1px 6px; margin-left:4px; }
+.wf-chat-sub { font-size:12px; color:var(--t3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .wf-chat-bub.user { align-self:flex-end; background:rgba(0,229,255,.14); border:1px solid rgba(0,229,255,.35); color:var(--t1); border-bottom-right-radius:3px; }
 .wf-chat-bub.bot  { align-self:flex-start; background:var(--card-bg); border:1px solid var(--bdr); color:var(--t1); border-bottom-left-radius:3px; }
 .wf-chat-bub.bot b{ color:#60a5fa; }
 .wf-chat-chips { display:flex; flex-wrap:wrap; gap:.35rem; padding:.3rem .7rem .45rem; }
-.wf-chat-chip { font-size:.56rem; padding:.22rem .55rem; border-radius:999px; border:1px solid rgba(96,165,250,.4);
-  color:#60a5fa; background:rgba(96,165,250,.08); cursor:pointer; }
+.wf-chat-chip { font:inherit; font-size:12px; padding:.25rem .6rem; border-radius:999px; border:1px solid rgba(96,165,250,.4);
+  color:#60a5fa; background:rgba(96,165,250,.08); cursor:pointer; text-align:left; }
+.wf-chat-chip:disabled, .wf-chat-inputrow input:disabled { opacity:.5; cursor:wait; }
 .wf-chat-chip:hover { background:rgba(96,165,250,.18); }
 .wf-chat-inputrow { display:flex; gap:.45rem; padding:.55rem .7rem; border-top:1px solid var(--bdr); }
 .wf-chat-inputrow input { flex:1; background:var(--card-bg); color:var(--t1); border:1px solid var(--bdr2);
-  border-radius:8px; padding:.45rem .6rem; font-size:.64rem; font-family:var(--font-mono); outline:none; }
+  border-radius:8px; padding:.5rem .65rem; font-size:13px; font-family:inherit; outline:none; }
 .wf-chat.minimized .wf-chat-body { display:none; }
 .wf-chat.minimized { width:250px; }
 @keyframes wfChatIn { from { transform:translateY(14px); opacity:0 } to { transform:none; opacity:1 } }
@@ -74,9 +80,9 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
 </style>
 <!-- Runtime compartido (header/nav, tema, animación de arranque) + lógica propia de esta página -->
 <script src="../assets/js/core.js?v=20260917g" defer></script>
-<script src="../assets/js/tab-workflow.js?v=20261220i" defer></script>
-<script src="../assets/js/tab-pilot.js?v=20261220i" defer></script>
-<script src="../assets/js/tab-harness.js?v=20261220i" defer></script>
+<script src="../assets/js/tab-workflow.js?v=20261221a" defer></script>
+<script src="../assets/js/tab-pilot.js?v=20261221a" defer></script>
+<script src="../assets/js/tab-harness.js?v=20261221a" defer></script>
 </head>
 <body data-page="workflow">
 
@@ -218,19 +224,19 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
     <div class="wf-chat-head" onclick="if(wfChat.min)wfChatMin()">
       <span style="font-size:1.2rem">⚖</span>
       <div style="flex:1;min-width:0">
-        <div class="wf-chat-title">Asistente COGEP · IA</div>
-        <div id="wf-chat-causa" class="wf-chat-sub">— sin causa seleccionada —</div>
+        <div class="wf-chat-title">Asistente COGEP <span class="wf-chat-tag">sin LLM</span></div>
+        <div id="wf-chat-causa" class="wf-chat-sub">Sin causa: elíjala en el diagrama</div>
       </div>
-      <button class="wf-chat-ico" onclick="event.stopPropagation();wfChatMin()" title="Minimizar / restaurar" id="wf-chat-minbtn">—</button>
-      <button class="wf-chat-ico" onclick="event.stopPropagation();wfChatHide()" title="Ocultar">✕</button>
+      <button class="wf-chat-ico" onclick="event.stopPropagation();wfChatMin()" title="Minimizar / restaurar" aria-label="Minimizar" id="wf-chat-minbtn">—</button>
+      <button class="wf-chat-ico" onclick="event.stopPropagation();wfChatHide()" title="Cerrar" aria-label="Cerrar">✕</button>
     </div>
     <div class="wf-chat-body" id="wf-chat-body">
-      <div id="wf-chat-msgs" class="wf-chat-msgs"></div>
+      <div id="wf-chat-msgs" class="wf-chat-msgs" aria-live="polite"></div>
       <div id="wf-chat-chips" class="wf-chat-chips"></div>
       <div class="wf-chat-inputrow">
-        <input id="wf-chat-input" type="text" placeholder="Pregunta sobre la causa… (Enter para enviar)"
-               onkeydown="if(event.key==='Enter')wfChatSend()">
-        <button class="vis-ctrl-btn" onclick="wfChatSend()" style="flex-shrink:0">➤</button>
+        <input id="wf-chat-input" type="text" maxlength="500" aria-label="Pregunta sobre la causa"
+               placeholder="Ej.: ¿qué plazos se incumplieron?" onkeydown="if(event.key==='Enter')wfChatSend()">
+        <button class="vis-ctrl-btn" id="wf-chat-send" onclick="wfChatSend()" style="flex-shrink:0" aria-label="Enviar">➤</button>
       </div>
     </div>
   </div>
