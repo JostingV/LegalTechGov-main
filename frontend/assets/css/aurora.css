@@ -226,8 +226,7 @@
 [data-theme="light"] #onto-vis  { background: rgba(240,244,255,0.3) !important; }
 
 [data-theme="light"] #ntt,
-[data-theme="light"] #dtt,
-[data-theme="light"] #otip {
+[data-theme="light"] #dtt {
   background: rgba(248,250,255,.95);
   border-color: var(--glass-bdr);
   box-shadow: 0 4px 20px rgba(0,40,120,.12);

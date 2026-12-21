@@ -108,11 +108,6 @@ def me(request: Request):
 
 
 # ── Identidad y estado ────────────────────────────────────────────────────
-@v1.get("/yo")
-def yo(request: Request):
-    return principal_of(request).public_dict()
-
-
 @v1.get("/estado", summary="Estado de los cuatro pilares del piloto")
 def estado():
     fabric = Fabric().estado()

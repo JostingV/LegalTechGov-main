@@ -23,18 +23,3 @@ def evaluation_content_hash(evaluation: dict) -> str:
         "case_ref", "process_code", "engine_version", "knowledge_hash", "input_hash", "case_source_root",
         "rule_results", "mapping", "xai", "summary",
     )})
-
-
-def check_evaluation_content(evaluation: dict, anchored_payload: dict) -> dict:
-    if anchored_payload.get("integrity_schema") != "xai-result-v3":
-        return {"supported": False, "valid": False, "checks": {}, "status": "LEGACY_UNVERIFIABLE"}
-    xai = evaluation.get("xai") or {}
-    computed = evaluation_content_hash(evaluation)
-    checks = {
-        "evaluation_id_matches": evaluation.get("evaluation_id") == anchored_payload.get("evaluation_id"),
-        "result_matches_record": computed == anchored_payload.get("result_hash") == evaluation.get("result_hash"),
-        "evidence_matches_hash": sha256_hex(xai.get("documents", [])) == xai.get("evidence_hash") == anchored_payload.get("evidence_hash"),
-        "schema_matches": xai.get("integrity_schema") == anchored_payload.get("integrity_schema"),
-    }
-    return {"supported": True, "valid": all(checks.values()), "checks": checks,
-            "status": "CONTENT_VERIFIED" if all(checks.values()) else "TAMPERED"}

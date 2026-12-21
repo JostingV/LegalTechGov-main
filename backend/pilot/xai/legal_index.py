@@ -132,10 +132,6 @@ class LegalIndex:
             for s, a, m in scored[:k]
         ]
 
-    def describe(self) -> dict:
-        return {"source": self.source, "source_hash": self.source_hash, "articles": len(self.articles),
-                "retriever": "BM25 (k1=1.4, b=0.75) + resolución directa de referencias"}
-
 
 def _clean(page_text: str) -> str:
     lines = [ln for ln in page_text.splitlines() if not any(p.match(ln.strip()) for p in HEADER_PATTERNS)]

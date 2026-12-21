@@ -163,7 +163,6 @@ function renderOntologyGraph(nodes, links){
     return {
       id:    n.id,
       label: n.label.length > 16 ? n.label.slice(0,15)+'…' : n.label,
-      /* sin title nativo: usamos la tarjeta flotante #otip (estilo tab 04) */
       value: n.r || 10,
       shape,
       color: {
@@ -225,9 +224,9 @@ function renderOntologyGraph(nodes, links){
   /* Hover — tarjeta flotante (estilo tab 04 Gemelo Digital) + resalta conexiones */
   /* Hover: solo resalta conexiones — la información se muestra únicamente con CLIC (modal) */
   visNetwork.on('hoverNode', params => { if(visNetwork.isCluster(params.node)) return; highlightConnected(params.node); });
-  visNetwork.on('blurNode',  ()      => { resetHighlight(); ontoTipHide(); });
+  visNetwork.on('blurNode',  ()      => resetHighlight());
 
-  /* Click en un nodo — resalta y ANIMA los enlaces conectados (flujo pulsante) */
+  /* Click en un nodo — resalta los enlaces conectados y abre su descripción */
   visNetwork.on('click', params => {
     if(params.nodes.length){
       const nid = params.nodes[0];
@@ -235,9 +234,8 @@ function renderOntologyGraph(nodes, links){
       highlightConnected(nid);
       showNodeModal(nid);                     // 1 clic → descripción del nodo
     }
-    else { resetHighlight(); stopEdgeAnim(true); }
+    else resetHighlight();
   });
-  visNetwork.on('deselectNode', () => stopEdgeAnim(true));
 
   /* Doble-clic — abre el modal con el detalle completo del nodo */
   visNetwork.on('doubleClick', params => {
@@ -336,93 +334,7 @@ function closeNodeModal(){
   const modal=document.getElementById('onto-modal'), card=document.getElementById('onto-modal-card');
   if(card){ card.style.transform='scale(.94)'; card.style.opacity='0'; }
   if(modal) setTimeout(()=>{ modal.style.display='none'; }, 160);
-  resetHighlight(); stopEdgeAnim(true);
-}
-
-/* ── Tarjeta flotante de la ontología (estilo tab 04 Gemelo Digital) ── */
-let _ontoMouse = { x: 0, y: 0 };
-document.addEventListener('mousemove', e => {
-  _ontoMouse.x = e.clientX; _ontoMouse.y = e.clientY;
-  const tip = document.getElementById('otip');
-  if(tip && tip.style.display === 'block'){
-    tip.style.left = (e.clientX + 14) + 'px';
-    tip.style.top  = (e.clientY - 10) + 'px';
-  }
-});
-function ontoTipShow(nodeId){
-  const tip = document.getElementById('otip'); if(!tip || !visNodes) return;
-  const n = visNodes.get(nodeId); if(!n) return;
-  const info = ontoInfo[nodeId] || {};
-  const desc = info.description || n._desc || '';
-  const c = nodeColor(n._type);
-  let refs = '';
-  if(ontoRaw){
-    const byId = {}; ontoRaw.nodes.forEach(x => byId[x.id] = x);
-    const names = [];
-    ontoRaw.links.forEach(l => {
-      if(l.s === nodeId && byId[l.t]) names.push(byId[l.t].label || l.t);
-      else if(l.t === nodeId && byId[l.s]) names.push(byId[l.s].label || l.s);
-    });
-    if(names.length) refs = names.slice(0,5).join(', ') + (names.length>5 ? ` (+${names.length-5})` : '');
-  }
-  tip.innerHTML =
-    `<div style="color:${c};font-weight:700;font-size:.74rem;margin-bottom:4px;font-family:'Plus Jakarta Sans',sans-serif">${wfEsc(n._fulllabel || n.label)}</div>`
-    + (desc ? `<div style="color:var(--t2);font-size:.62rem;line-height:1.5;margin-bottom:4px">${wfEsc(desc)}</div>` : '')
-    + `<div style="font-size:.58rem;color:var(--t3)">${wfEsc((n._type||'').toUpperCase())}${n._score ? ` · Score ${wfEsc(n._score)}%` : ''}${n._cluster ? ` · ${wfEsc(n._cluster)}` : ''}</div>`
-    + (refs ? `<div style="font-size:.58rem;color:var(--t3);margin-top:3px">Conexiones: <span style="color:${c}">${wfEsc(refs)}</span></div>` : '');
-  tip.style.display = 'block';
-  tip.style.left = (_ontoMouse.x + 14) + 'px';
-  tip.style.top  = (_ontoMouse.y - 10) + 'px';
-}
-function ontoTipHide(){ const t = document.getElementById('otip'); if(t) t.style.display = 'none'; }
-
-/* ── Animación de enlaces al seleccionar un nodo (flujo pulsante, estilo dinámico) ── */
-let _edgeAnimRAF = null, _edgeAnimEdges = [];
-function animateSelectedEdges(nodeId){
-  stopEdgeAnim(true);
-  if(!visNetwork || !visEdges) return;
-  _edgeAnimEdges = (visNetwork.getConnectedEdges(nodeId) || []).filter(id => visEdges.get(id));
-  if(!_edgeAnimEdges.length) return;
-  const _ac = ontoTheme().accent;
-  const start = performance.now();
-  const loop = (t) => {
-    const dt = (t - start) / 1000;
-    if(dt > 3){   // tras 3 s se asienta resaltado estático (no consume CPU)
-      visEdges.update(_edgeAnimEdges.map(id => ({ id, width: 3, dashes:[6,5], color:{ color:_ac, highlight:_ac } })));
-      _edgeAnimRAF = null; return;
-    }
-    const w = 2.2 + (Math.sin(dt*7)+1)/2 * 3.4;   // pulso 2.2 ↔ 5.6 px
-    visEdges.update(_edgeAnimEdges.map(id => ({ id, width: w, dashes:[8,6], color:{ color:_ac, highlight:_ac } })));
-    _edgeAnimRAF = requestAnimationFrame(loop);
-  };
-  _edgeAnimRAF = requestAnimationFrame(loop);
-}
-function stopEdgeAnim(restore){
-  if(_edgeAnimRAF){ cancelAnimationFrame(_edgeAnimRAF); _edgeAnimRAF = null; }
-  const _ac = ontoTheme().accent;
-  if(restore && visEdges && _edgeAnimEdges.length){
-    visEdges.update(_edgeAnimEdges.map(id => {
-      const e = visEdges.get(id) || {};
-      return { id, width: e._basewidth || 1.4, dashes: e._basedash || false,
-               color:{ color: e._basecolor || '#888', highlight:_ac, hover:_ac } };
-    }));
-  }
-  _edgeAnimEdges = [];
-}
-
-/* ── Tooltip HTML ──────────────────────────────────────── */
-function buildTooltip(n){
-  const c = nodeColor(n.type);
-  const el = document.createElement('div');
-  el.style.cssText = 'line-height:1.5;min-width:160px';
-  el.innerHTML = `
-    <div style="color:${c};font-weight:700;font-size:.8rem;margin-bottom:4px;font-family:'Plus Jakarta Sans',sans-serif">${n.label}</div>
-    ${n.description ? `<div style="color:#7a8db0;font-size:.65rem;margin-bottom:6px;max-width:220px">${n.description}</div>` : ''}
-    <div style="display:flex;gap:.9rem;font-size:.62rem">
-      <span style="color:#3d5070">Tipo: <span style="color:${c}">${(n.type||'').toUpperCase()}</span></span>
-      ${n.score ? `<span style="color:#3d5070">Score: <span style="color:#10e98c;font-weight:700">${n.score}%</span></span>` : ''}
-    </div>`;
-  return el;
+  resetHighlight();
 }
 
 /* ── Resaltado del vecindario ──────────────────────────────────────
@@ -463,15 +375,6 @@ function resetHighlight(){
   _hlNode = null;
 }
 
-function isolateNode(nodeId){
-  if(!visNetwork) return;
-  const conn = visNetwork.getConnectedNodes(nodeId);
-  const keep = new Set([nodeId, ...conn]);
-  /* Un solo update() (mismo motivo que en highlightConnected). */
-  visNodes.update(visNodes.getIds().map(id => ({ id, hidden: !keep.has(id) })));
-  setTimeout(() => visNetwork.fit({ animation:{ duration:400, easingFunction:'easeOutQuad' } }), 50);
-}
-
 /* ── Control functions ─────────────────────────────────── */
 function ontoAction(v){
   const sel = document.getElementById('sel-onto-action');
@@ -492,11 +395,6 @@ function ontoAction(v){
   if(sel) setTimeout(()=>{ sel.value = ''; }, 250);   // permite repetir la misma acción
 }
 
-function togglePhysics(){
-  physicsActive = !physicsActive;
-  if(visNetwork) visNetwork.setOptions({ physics:{ enabled: physicsActive } });
-  syncPhysicsBtn();
-}
 function syncPhysicsBtn(){
   const btn = document.getElementById('btn-physics');
   if(btn) btn.classList.toggle('active', physicsActive);
@@ -512,21 +410,6 @@ function ontoKick(iter = 120){
   physicsActive = true;
   visNetwork.setOptions({ physics:{ enabled:true } });
   visNetwork.stabilize(iter);
-}
-
-function changeLayout(val){
-  if(!visNetwork) return;
-  const opts = buildVisOptions(val);
-  visNetwork.setOptions(opts);
-  if(val === 'physics'){
-    physicsActive = true;
-    visNetwork.stabilize(300);
-    document.getElementById('vis-stabilizing')?.classList.add('show');
-  } else {
-    physicsActive = false;
-  }
-  syncPhysicsBtn();
-  setTimeout(fitNetwork, 800);
 }
 
 /* Clustering a DOS NIVELES: 0=ninguno · 1=por Capas · 2=por Términos principales */
@@ -563,31 +446,6 @@ function clusterByField(field, shape){
     });
     activeClusters.push(cid);
   });
-}
-function setClusterBtnLabel(){
-  const lbl = document.getElementById('btn-cluster-lbl');
-  const btn = document.getElementById('btn-cluster');
-  const txt = clusterMode === 1 ? 'Capas' : clusterMode === 2 ? 'Términos' : 'Clusters';
-  if(lbl) lbl.textContent = txt;
-  if(btn){
-    btn.classList.toggle('active', clusterMode !== 0);
-    btn.title = clusterMode === 0 ? 'Agrupar por capas' :
-                clusterMode === 1 ? 'Agrupando por capas — clic: por términos principales' :
-                'Agrupando por términos — clic: expandir todo';
-  }
-}
-function toggleClusters(){
-  if(!visNetwork) return;
-  clearOntoClusters();
-  clusterMode = (clusterMode + 1) % 3;     // ninguno → capas → términos → ninguno
-  if(clusterMode === 1){
-    clusterByField('_capa',  'diamond');   // Nivel 1: las 5 capas de la arquitectura
-  } else if(clusterMode === 2){
-    clusterByField('_norma', 'hexagon');   // Nivel 2: términos principales (normativas)
-  }
-  clustered = clusterMode !== 0;
-  setClusterBtnLabel();
-  setTimeout(fitNetwork, 400);
 }
 
 /* Update vis theme when dark/light toggled */

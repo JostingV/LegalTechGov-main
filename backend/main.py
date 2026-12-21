@@ -10,7 +10,7 @@ Endpoints:
 """
 
 from fastapi import FastAPI, Body, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 import xml.etree.ElementTree as ET
 import json, hashlib
@@ -1093,12 +1093,6 @@ def health():
     return {"status": "ok", "version": "3.2.0", "integration": "module06-plan-tic-pilot"}
 
 
-@app.get("/api/integration/status", summary="Estado de integración del Plan TIC", tags=["Plan TIC Integration"])
-def get_integration_status():
-    """Compatibilidad: delega en el estado real de la plataforma del piloto."""
-    return pilot_api.estado()
-
-
 @app.get("/api/security/context", summary="Contexto Zero Trust de la solicitud", tags=["Zero Trust"])
 def get_security_context(request: Request):
     return {
@@ -1397,72 +1391,10 @@ def get_cogep_juicio(file: str = ""):
     ctx = EvaluationContext(case_ref="legacy-read-only", process_code=_causa_flujo(data) or "", raw_case=data)
     run_pipeline(ctx)
     return {**ctx.engine_result, "xai": ctx.xai, "persistence": "NOT_PERSISTED",
-            "evaluation_endpoint": "/api/v1/workflow-evaluations"}
+            "evaluation_endpoint": "/api/v1/evaluaciones"}
 
 
 # ─── Juicio de valor sobre PDF de una actuación ──────────────────────────────
-_MESES = {"enero":1,"febrero":2,"marzo":3,"abril":4,"mayo":5,"junio":6,"julio":7,
-          "agosto":8,"septiembre":9,"setiembre":9,"octubre":10,"noviembre":11,"diciembre":12}
-
-def _extract_dates(text):
-    import re
-    out = []
-    for m in re.finditer(r"(\d{4})-(\d{2})-(\d{2})", text):
-        try: out.append(datetime(int(m[1]), int(m[2]), int(m[3])))
-        except ValueError: pass
-    for m in re.finditer(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", text):
-        try: out.append(datetime(int(m[3]), int(m[2]), int(m[1])))
-        except ValueError: pass
-    for m in re.finditer(r"(\d{1,2})\s+de\s+([a-záéíóu]+)\s+(?:de(?:l)?\s+)?(\d{4})", text, re.I):
-        mes = _MESES.get(m[2].lower())
-        if mes:
-            try: out.append(datetime(int(m[3]), mes, int(m[1])))
-            except ValueError: pass
-    return sorted({d for d in out if 2000 <= d.year <= 2035})
-
-def _pdf_text_fallback(raw: bytes) -> str:
-    """Extractor PDF de respaldo (sin dependencias): descomprime streams Flate y
-    lee operadores de texto Tj/TJ. Cubre PDFs de texto simples; los PDF con
-    fuentes CID/escaneados requieren pypdf u OCR."""
-    import zlib, re
-    out = []
-    for m in re.finditer(rb"stream\r?\n(.*?)endstream", raw, re.S):
-        data = m.group(1)
-        try:
-            data = zlib.decompress(data)
-        except Exception:
-            pass
-        try:
-            txt = data.decode("latin-1", errors="ignore")
-        except Exception:
-            continue
-        if "BT" not in txt and "Tj" not in txt and "TJ" not in txt:
-            continue
-        for tm in re.finditer(r"\((?:\\.|[^()\\])*\)\s*Tj|\[[^\[\]]*\]\s*TJ", txt):
-            for ptxt in re.findall(r"\((?:\\.|[^()\\])*\)", tm.group(0)):
-                t = ptxt[1:-1]
-                t = re.sub(r"\\([()\\])", r"\1", t)
-                t = re.sub(r"\\(\d{1,3})", lambda mm: chr(int(mm.group(1), 8)), t)
-                out.append(t)
-            out.append(" ")
-        out.append("\n")
-    return "".join(out)
-
-def _doc_to_text(filename: str, raw: bytes) -> str:
-    """PDF → texto: pypdf si está instalado; si no, extractor de respaldo. TXT directo."""
-    if (filename or "").lower().endswith(".pdf") or raw[:4] == b"%PDF":
-        try:
-            from pypdf import PdfReader
-            import io
-            rd = PdfReader(io.BytesIO(raw))
-            t = "\n".join((pg.extract_text() or "") for pg in rd.pages[:30])
-            if t.strip():
-                return t
-        except Exception:
-            pass
-        return _pdf_text_fallback(raw)
-    return raw.decode("utf-8", errors="ignore")
-
 from fastapi import UploadFile, File as FFile
 from starlette.concurrency import run_in_threadpool
 
@@ -1513,12 +1445,7 @@ async def post_cogep_analisis(request: Request, file: UploadFile = FFile(...), a
 #  Mismo motor simbólico (KB + razonador): respuestas deterministas
 #  y explicables, siempre con cita de artículo cuando aplica.
 # ═══════════════════════════════════════════════════════════════════
-import unicodedata
 from pydantic import BaseModel
-
-def _norm_txt(s):
-    s = unicodedata.normalize("NFD", str(s or "").lower())
-    return "".join(c for c in s if unicodedata.category(c) != "Mn")
 
 def _chat_load(file):
     name = Path(file).name
@@ -2347,10 +2274,6 @@ def get_evidence_protocolo():
     if PROTOCOL_PATH.exists():
         return {"path": "/digitalShadow/PROTOCOLO.md", "text": PROTOCOL_PATH.read_text(encoding="utf-8")}
     return {"error": "PROTOCOLO.md no encontrado en /digitalShadow"}
-
-@app.get("/api/evidence/seeds", summary="Fuentes semilla del protocolo", tags=["Evidencia & Bitácora"])
-def get_evidence_seeds():
-    return {"seeds": load_seeds(), "path": "/digitalShadow/scraping/sources_semilla.json"}
 
 # ── Endpoints de bitácora ────────────────────────────────────────────
 @app.get("/api/bitacora", summary="Bitácora del proyecto (append-only, hash-encadenada)", tags=["Evidencia & Bitácora"])
@@ -3507,7 +3430,7 @@ def post_simulacion(payload: dict = Body(default={})):
     n_max = min(80, safe_int(payload.get("n", 40), 40))
     anot1, anot2 = [], []
     razon_cache = {}
-    for name, label, juicio, dta in _iter_causas():
+    for name, label, juicio, _ in _iter_causas():
         if len(anot1) >= n_max: break
         d = get_expediente(name)
         if "error" in d: continue

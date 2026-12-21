@@ -9,9 +9,9 @@ __pycache__/
 *" - Copy".json
 *.bak
 
-# Configuración y evidencias locales del piloto
+# Configuración local (entorno y editor)
 .env
-storage/data/zero_trust_audit.jsonl
+.vscode/
 
 # Datos reales de expedientes (contienen datos personales: LOPDP).
 # Nunca se versionan; se montan en el contenedor desde el disco local.

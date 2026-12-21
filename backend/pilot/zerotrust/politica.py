@@ -59,8 +59,8 @@ REGLAS: tuple[Regla, ...] = tuple(
     + _r("GET", "/api/v1/causas /api/v1/causas/{ref}/integridad /api/v1/evaluaciones /api/v1/evaluaciones/{id}", SOLO_JUEZ)
     + _r("POST", "/api/v1/evaluaciones /api/v1/evaluaciones/{id}/revision", SOLO_JUEZ)
     # ── Ambos: identidad, estado y conocimiento público del sistema (COGEP, BPMN, ontología) ──
-    + _r("GET", "/api/v1/yo /api/v1/estado /api/v1/xai/busqueda-legal /api/v1/blockchain/registros/{id} "
-                "/api/expedientes /api/security/context /api/integration/status /api/harness/estado "
+    + _r("GET", "/api/v1/estado /api/v1/xai/busqueda-legal /api/v1/blockchain/registros/{id} "
+                "/api/expedientes /api/security/context /api/harness/estado "
                 "/api/ontology /api/ontology-info /api/dt-arch /api/validation /api/sdt-files /api/methodology "
                 "/api/maltg /api/workflow-files /api/workflow /api/cogep/kb /api/cogep/ontology "
                 "/api/cogep/alineacion /api/cogep/owl/verificacion /api/cogep/cq", AMBOS)

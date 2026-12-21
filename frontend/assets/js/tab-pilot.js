@@ -186,21 +186,6 @@ function pFragment(fact) {
   return `<blockquote class="xai-quote">${pEsc(frag.slice(0, a))}${mid}${pEsc(frag.slice(b > a ? b : a))}</blockquote>`;
 }
 
-function pXaiMetrics(m) {
-  if (!m) return '';
-  const cell = (num, den, label, cls) => `<div><b class="${cls || ''}">${pEsc(num)}${den != null ? '<small>/' + pEsc(den) + '</small>' : ''}</b><span>${pEsc(label)}</span></div>`;
-  return `<div class="xai-metrics">
-    ${cell(m.rules_with_norm_text, m.rules, 'Reglas con norma recuperada', 'wf-ok')}
-    ${cell(m.rules_with_document_evidence, m.rules_evaluated, 'Reglas con evidencia documental utilizable')}
-    ${cell(m.rules_with_both_dates_verified || 0, m.rules_evaluated, 'Ambas fechas corroboradas')}
-    ${cell(m.rules_with_reproducible_calculation || 0, m.rules_evaluated, 'Cálculos reproducidos')}
-    ${cell(m.facts_literally_verified, m.facts, 'Hechos verificados literalmente', 'wf-ok')}
-    ${cell(m.date_consistent, (m.date_consistent || 0) + (m.date_inconsistent || 0), 'Fechas que coinciden con el SATJE', m.date_inconsistent ? 'wf-bad' : 'wf-ok')}
-    ${cell(m.citations_cogep_valid, (m.citations_cogep_valid || 0) + (m.citations_cogep_invalid || 0), 'Citas COGEP válidas', m.citations_cogep_invalid ? 'wf-bad' : 'wf-ok')}
-    ${cell(m.documents, null, 'Documentos analizados')}
-  </div>`;
-}
-
 function pRuleExplanation(x, i) {
   const c = (typeof SALUD_COL !== 'undefined' ? SALUD_COL : {})[x.status] || '#64748b';
   const conf = x.confidence || {};

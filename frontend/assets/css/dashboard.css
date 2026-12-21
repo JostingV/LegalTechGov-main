@@ -484,7 +484,7 @@ main{
 .ov-step-dot{width:5px;height:5px;border-radius:50%;background:currentColor;flex-shrink:0}
 
 /* TOOLTIPS — glass */
-#ntt,#dtt,#otip{
+#ntt,#dtt{
   position:fixed;border-radius:10px;padding:9px 13px;
   font-size:.66rem;pointer-events:none;z-index:1000;display:none;
   max-width:280px;
@@ -501,11 +501,6 @@ main{
   background:rgba(6,11,26,0.88);
   border:1px solid rgba(168,85,247,.25);
   box-shadow: var(--gviolet), 0 8px 32px rgba(0,0,0,.4);
-}
-#otip{
-  background:rgba(6,11,26,0.90);
-  border:1px solid rgba(0,229,255,.28);
-  box-shadow: var(--gcyan), 0 8px 32px rgba(0,0,0,.4);
 }
 
 /* FOOTER — glass */

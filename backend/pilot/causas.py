@@ -145,9 +145,6 @@ class CaseRepository:
             raise PilotError(404, "fuente_no_disponible", "La fuente de la causa no está disponible")
         return read_case_file(path)
 
-    def load_sanitized(self, causa: Causa) -> dict[str, Any]:
-        return sanitize_case(self.load_raw(causa))
-
 
 # ── Asignaciones (mínimo privilegio) ──────────────────────────────────────
 def is_assigned(conn: Connection, usuario: str, causa_ref: str) -> bool:

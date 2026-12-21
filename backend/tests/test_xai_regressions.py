@@ -12,7 +12,7 @@ from integration import sha256_hex
 from pilot.workflow.mapping import match_activity
 from pilot.xai.explain import norm_for_rule, summarize
 from pilot.xai.extraction import extract_document, link_activity, date_consistency, verify_facts
-from pilot.xai.integrity import evaluation_content_hash, check_evaluation_content, check_document_sources
+from pilot.xai.integrity import evaluation_content_hash, check_document_sources
 from pilot.xai.legal_index import build_index, get_index
 from pilot.xai.document_analysis import analyze_upload
 import test_xai as fixtures
@@ -251,33 +251,26 @@ class IntegrityRegressionTests(unittest.TestCase):
                    "summary": {"summary": "Resumen original", "health": 60},
                    "xai": {"integrity_schema": "xai-result-v3", "documents": [], "evidence_hash": sha256_hex([]),
                            "explanations": [{"narrative": "original"}], "evaluation_status": "NEEDS_REVIEW"}}
-        self.ev["result_hash"] = evaluation_content_hash(self.ev)
-        self.record = {"evaluation_id": "e1", "integrity_schema": "xai-result-v3", "result_hash": self.ev["result_hash"],
-                       "evidence_hash": self.ev["xai"]["evidence_hash"]}
+        self.original = evaluation_content_hash(self.ev)
 
-    def test_original_content_verifies(self):
-        self.assertTrue(check_evaluation_content(self.ev, self.record)["valid"])
+    def test_hash_is_deterministic(self):
+        self.assertEqual(evaluation_content_hash(copy.deepcopy(self.ev)), self.original)
 
     def test_changed_narrative_or_facts_fail_even_if_local_hash_is_rewritten(self):
         self.ev["xai"]["explanations"][0]["narrative"] = "alterado"
-        self.ev["result_hash"] = evaluation_content_hash(self.ev)
-        self.assertFalse(check_evaluation_content(self.ev, self.record)["valid"])
+        self.assertNotEqual(evaluation_content_hash(self.ev), self.original)
 
     def test_human_review_does_not_invalidate_original_explanation(self):
         self.ev.update(status="COMPLETED", review_status="CONFIRMED")
-        self.assertTrue(check_evaluation_content(self.ev, self.record)["valid"])
+        self.assertEqual(evaluation_content_hash(self.ev), self.original)
 
     def test_changed_summary_cannot_pass_content_verification(self):
         self.ev["summary"]["health"] = 100
-        self.assertFalse(check_evaluation_content(self.ev, self.record)["valid"])
+        self.assertNotEqual(evaluation_content_hash(self.ev), self.original)
 
-    def test_downgrading_schema_cannot_skip_verification(self):
-        self.ev["xai"].pop("integrity_schema")
-        self.assertFalse(check_evaluation_content(self.ev, self.record)["valid"])
-
-    def test_legacy_record_is_explicitly_unverifiable(self):
-        self.record.pop("integrity_schema")
-        self.assertEqual(check_evaluation_content(self.ev, self.record)["status"], "LEGACY_UNVERIFIABLE")
+    def test_changed_rule_result_changes_hash(self):
+        self.ev["rule_results"][0]["estado"] = "NO_CUMPLE"
+        self.assertNotEqual(evaluation_content_hash(self.ev), self.original)
 
     def test_changed_added_and_removed_document_are_detected(self):
         with tempfile.TemporaryDirectory() as td:
@@ -296,7 +289,7 @@ class RuleEngineRegressionTests(unittest.TestCase):
     def setUpClass(cls):
         # El módulo de composición requiere configuración; los tests no abren conexiones.
         defaults = {"DATABASE_URL": "sqlite://", "OIDC_ISSUER": "http://test/realm", "OIDC_INTERNAL_BASE": "http://test/realm",
-                    "OIDC_CLIENT_SECRET": "test" * 10, "CASE_PSEUDONYM_KEY": "test" * 10, "OPEN_DATA_PSEUDONYM_KEY": "test" * 10}
+                    "OIDC_CLIENT_SECRET": "test" * 10, "CASE_PSEUDONYM_KEY": "test" * 10}
         with patch.dict(os.environ, {k: v for k, v in defaults.items() if k not in os.environ}):
             import main
             cls.main = main

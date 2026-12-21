@@ -4,9 +4,9 @@
 
 El análisis previo se basó en la estructura real del proyecto y en las evidencias de configuración de ejecución:
 
-- [README.md](README.md): describe la aplicación como un dashboard web de validación de arquitectura LegalTech, con backend FastAPI, frontend HTML/CSS/JS y persistencia en archivos JSON/OWL.
-- [docker-compose.yml](docker-compose.yml): define un único servicio `maltg` con `build.context: ./backend` y montaje de [frontend](frontend) y [storage/data](storage/data).
-- [backend/main.py](backend/main.py): expone una API FastAPI que procesa ontologías, JSON de arquitectura, workflows y evidencia, sin depender de una base de datos relacional.
+- [README.md](../../README.md): describe la aplicación como un dashboard web de validación de arquitectura LegalTech, con backend FastAPI, frontend HTML/CSS/JS y persistencia en archivos JSON/OWL.
+- [docker-compose.yml](../../docker-compose.yml): define un único servicio `maltg` con `build.context: ./backend` y montaje de [frontend](../../frontend) y [storage/data](../../storage/data).
+- [backend/main.py](../../backend/main.py): expone una API FastAPI que procesa ontologías, JSON de arquitectura, workflows y evidencia, sin depender de una base de datos relacional.
 
 A partir de eso, la conclusión es que el sistema actual se comporta como un monolito modular con frontend estático y backend de dominio, orientado a análisis y **validación** documental/ontológica. No es una arquitectura distribuida por microservicios, sino una solución de prototipo académico+operativo con fuerte dependencia de archivos y **módulos** compartidos.
 
@@ -225,7 +225,7 @@ Esto sería más apropiado si se crean nuevos usuarios, autenticación, orquesta
 
 ## 4) Conclusión
 
-La arquitectura real del proyecto es compatible con un diseño de monolito modular, no con un sistema distribuido. La propuesta más honesta y útil es: mantener la separación conceptual entre frontend, backend, dominio y persistencia, pero reforzar la modularidad interna del backend para evitar que [backend/main.py](backend/main.py) se convierta en un archivo demasiado denso y difícil de sostener.
+La arquitectura real del proyecto es compatible con un diseño de monolito modular, no con un sistema distribuido. La propuesta más honesta y útil es: mantener la separación conceptual entre frontend, backend, dominio y persistencia, pero reforzar la modularidad interna del backend para evitar que [backend/main.py](../../backend/main.py) se convierta en un archivo demasiado denso y difícil de sostener.
 
 La recomendación práctica es:
 

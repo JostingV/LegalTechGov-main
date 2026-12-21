@@ -46,76 +46,58 @@ bajo `storage/data/`, montados como volumen dentro del contenedor.
 ## Estructura del proyecto
 
 ```
-appLegaltechTesis/
+LegalTechGov-main/
 ├── docker-compose.yml          # Piloto completo: app, Keycloak, PostgreSQL y Fabric (https://localhost:8443)
+├── .env.example                # Variables de entorno (copiar a .env)
 ├── backend/
-│   ├── main.py                 # API FastAPI (~3500 líneas, 70+ endpoints)
-│   ├── integration.py          # XAI, SHA-256/Merkle, Zero Trust y Open Data
-│   ├── tests/                  # Pruebas unitarias y smoke tests de integración
-│   ├── requirements.txt        # fastapi, uvicorn, python-multipart, pypdf
-│   └── Dockerfile              # python:3.12-slim + Node.js (uipro-cli) + deps
+│   ├── main.py                 # API FastAPI de los módulos 01–12 (ontologías, BPMN, COGEP, Harness XAI)
+│   ├── integration.py          # JSON canónico, SHA-256 y sobre XAI
+│   ├── pilot/                  # Piloto del Plan TIC (ver docs/ARQUITECTURA_PILOTO.md)
+│   │   ├── zerotrust/          #   identidad (Keycloak), política, puerta y bitácora
+│   │   ├── blockchain/         #   huella, Merkle, registro de lotes y cliente Fabric
+│   │   ├── workflow/           #   6 agentes deterministas y servicio de evaluación
+│   │   ├── opendata/           #   agregados anónimos y catálogo DCAT
+│   │   ├── xai/                #   extracción documental, OCR, índice legal y Harness XAI
+│   │   ├── causas.py           #   índice de causas y asignaciones
+│   │   ├── cogep_chat.py       #   asistente COGEP determinista
+│   │   ├── db.py               #   las 7 tablas de PostgreSQL
+│   │   └── api.py              #   rutas /auth, /api/v1 y /api/public/opendata
+│   ├── seed/                   # Asignación inicial de causas a los usuarios de prueba
+│   ├── tests/                  # Pruebas unitarias (python -m unittest discover -s tests)
+│   ├── requirements.txt        # Dependencias directas (requirements.lock fija las versiones)
+│   └── Dockerfile
 ├── frontend/
-│   ├── index.html              # Pantalla de Inicio (landing, "/"): carrusel-menú, único mapa de navegación
-│   ├── pages/                  # Las 12 páginas del dashboard, una por módulo (multi-page, no SPA)
+│   ├── index.html              # Inicio: carrusel con los módulos
+│   ├── pages/                  # Una página por módulo (multi-page, no SPA)
 │   │   ├── methodology.html    #   01 · Metodología
-│   │   ├── maltg.html          #   02 · MALTG · Arquitectura (KPIs)
-│   │   ├── ontology.html       #   03 · Ontología (grafo vis-network)
-│   │   ├── dt.html             #   04 · Gemelo Digital & Validación (radar + brechas)
-│   │   ├── simulacion.html     #   05 · Esfera Celeste Ontológica (Three.js 3D)
-│   │   ├── workflow.html       #   06 · Workflow · Flujo Procesal (BPMN + chat COGEP)
+│   │   ├── maltg.html          #   02 · MALTG · Arquitectura
+│   │   ├── ontology.html       #   03 · Ontología
+│   │   ├── digitalShadowGet.html #  04 · Get Digital Shadow
+│   │   ├── digitalShadow.html  #   05 · Digital Shadow Maturity
+│   │   ├── workflow.html       #   06 · Workflow · Flujo procesal (BPMN, Harness XAI, chat COGEP)
 │   │   ├── cogep.html          #   07 · Ontología COGEP · IA
 │   │   ├── bitacora.html       #   08 · Bitácora · Evidencia
 │   │   ├── adaptativo.html     #   09 · Adaptativo · MAPE-K
 │   │   ├── experto.html        #   10 · Validación Experta
 │   │   ├── guia.html           #   11 · Guía del Experimento
-│   │   └── tesis.html          #   12 · Tesis Doctoral
-│   ├── assets/                 # Todo el CSS/JS compartido vive aquí (nada suelto en frontend/)
-│   │   ├── css/                # 2 hojas de TEMA (color) + 2 hojas de ESTRUCTURA (forma)
-│   │   │   ├── nocturne.css    # TEMA OSCURO — todos los tokens de color de la app (por defecto)
-│   │   │   ├── aurora.css      # TEMA CLARO  — mismos tokens en claro; carga siempre al final
-│   │   │   ├── dashboard.css   # Estructura de las 12 páginas de pages/ (sin colores propios)
-│   │   │   ├── inicio.css      # Estructura de index.html: carrusel, carátula y modal
-│   │   │   └── controls.css    # Controles: botones, campos, selects, segmentados (carga la ÚLTIMA)
-│   │   ├── js/
-│   │   │   ├── core.js         # Runtime compartido: header inyectado, tema, animación de arranque
-│   │   │   ├── sdtcj-render.js # Render SDT_CJ compartido por dt.html y simulacion.html
-│   │   │   ├── inicio.js       # Carrusel de index.html: carátula 00 + las 12 tarjetas de módulo
-│   │   │   └── tab-*.js        # Lógica propia de cada una de las 12 páginas (una por módulo)
-│   │   └── partials/
-│   │       └── header.html     # Header (logo · módulo actual · ☰ Home/módulos), sin tabs ni botones sueltos
-│   └── flujo_procesal_alertas.html  # Vista independiente de flujo procesal COGEP con alertas de plazo
-│                                #   (autocontenida: no depende de assets/, no está en el menú)
+│   │   ├── tesis.html          #   12 · Tesis Doctoral
+│   │   └── administracion.html #   Administración del piloto (asignaciones, bitácora, blockchain, Open Data)
+│   └── assets/
+│       ├── css/                # nocturne/aurora (temas), dashboard/inicio/controls (estructura), workflow, administracion
+│       ├── js/                 # core.js (runtime común), inicio.js y un tab-*.js por página
+│       └── partials/header.html
+├── infrastructure/
+│   ├── init/                   # CA local, certificados, usuarios de prueba y realm
+│   ├── keycloak/               # Plantilla del realm (roles juez y administrador)
+│   └── fabric/                 # Red Fabric, chaincode y gateway Java
 ├── storage/
-│   ├── tools/
-│   │   └── scraper_cj.py       # Instrumento de recolección documental reproducible
-│   │                            #   (snapshots + manifest SHA-256 en storage/digitalShadow/scraping)
-│   └── data/                   # Todo el estado persistente de la app
-│       ├── MALTG_ontology.owl          # Ontología MALTG (OWL/RDF)
-│       ├── MALTG_ontology.json         # Ontología → grafo D3 (estructura)
-│       ├── MALTG_ontologyInfo.json     # Detalle informativo por nodo de la ontología
-│       ├── MALTG_architecture.json     # Arquitectura MALTG (JSON-LD multidimensional)
-│       ├── cogep_kb.json               # Base de conocimiento COGEP (reglas/plazos)
-│       ├── competency_questions.json   # Competency questions de la ontología COGEP
-│       ├── rubrica_dimensiones.json    # Rúbrica 0-100 por dimensión de validez
-│       ├── adaptativo_config.json      # Config del ciclo MAPE-K (pesos/umbrales del usuario)
-│       ├── feriados_judiciales.json    # Feriados/suspensiones de término
-│       ├── bitacora.json               # Bitácora append-only hash-encadenada
-│       ├── salud_global_cache.json     # Caché del índice empírico procesal
-│       ├── sdt/                        # Gemelos digitales estructurales (7 .json), incl. SDT_CJ.json
-│       ├── LegalCase/                  # Expedientes/causas judiciales analizados (47 JSON + PDFs + 2 XLSX)
-│       ├── gold/                       # Anotaciones gold standard + guía de anotación
-│       ├── law/                        # Normativa fuente (COGEP en PDF)
-│       └── architecture/               # Diagramas de arquitectura (PNG, no usado por la app)
-│   ├── workflow/                # Flujos BPMN de procedimientos COGEP (JSON/TXT/PDF) — volumen propio
-│   └── digitalShadow/           # Resultados de "04 Get Digital Shadow" / "05 Digital Shadow Maturity"
-│       ├── PROTOCOLO.md                # Protocolo de recolección documental (domain-agnostic)
-│       ├── SDT_CJ.json                 # Último SDT generado por el botón "Get" (regenerado cada corrida)
-│       ├── DS_<dominio>_<fecha>.json   # Copias históricas por dominio auditado (una por corrida)
-│       └── scraping/                   # Corridas de captura: sources_semilla.json + <run_id>/<slug>.html
-│                                        #   + manifest.json (snapshots SHA-256)
-├── .claude/                    # Config local de Claude Code (agents/) — ignorado en git
-├── desktop.ini
-└── .gitignore                  # Ignora pat_paper/ y .claude/
+│   ├── data/                   # Ontologías, base COGEP, feriados, gold standard, ley y causas
+│   │   ├── LegalCase/          #   causas y PDF (no se versionan: datos personales)
+│   │   └── encuadre/           #   encuadre de los agentes XAI
+│   ├── workflow/               # Flujo BPMN del Proceso 141 (COGEP.json) y su PDF
+│   ├── digitalShadow/          # Módulos 04/05: protocolo, SDT y capturas del scraper
+│   └── architecture/           # Diagramas de arquitectura MALTG (PNG)
+└── docs/                       # Arquitectura del piloto, ADR, XAI e histórico
 ```
 
 > Nota: el repositorio contiene además, sólo en local y fuera del control de
@@ -246,10 +228,6 @@ excepciones son inevitables: el SVG que generan los `tab-*.js` (un atributo de
 presentación no resuelve `var()`) y las etiquetas de vis-network (se pintan en
 `<canvas>`, que no lee CSS) — ahí va el nombre literal.
 
-`flujo_procesal_alertas.html` es autocontenida (no carga estas hojas) y replica
-la paleta Nocturne en su propio `:root`; también carga las dos familias por su
-cuenta.
-
 **Tablas y grillas** comparten un solo componente, `.dtable` (definido en
 `dashboard.css`, tema-aware): fila compacta con separador punteado, columna
 primaria en dos líneas (`.dt-primary` — nombre + subtítulo/meta), columnas
@@ -298,27 +276,5 @@ python storage/digitalShadow/tools/scraper_cj.py --fecha-corte 2026-07-02  # eti
 python storage/digitalShadow/tools/scraper_cj.py --verificar <run_id>      # re-hash de una corrida
 ```
 
-Este proyecto está subido a:
-https://github.com/patmic/LegalTechGov.git
-
-## CMD 
-
-Inicializar el proyecto:
-
-docker compose down
-docker compose up --build
-docker compose up -d
-docker compose down
-
-### Eso te lista todas las rutas que comparten el mismo contenido físico. Si aparece más de una ruta, ahí está la causa raíz.
-
-fsutil hardlink list "C:\pat_mic\pat_GDrive\LegalTechGov\frontend\pages\maltg.html"
-
-
-## USO:
-
-Inicio / dashboard: https://localhost:8443/
-Módulo 06: https://localhost:8443/pages/workflow.html
-API docs (Swagger): https://localhost:8443/docs
-Health check: https://localhost:8443/api/health
-
+Repositorio original: https://github.com/patmic/LegalTechGov  
+Esta versión: https://github.com/JostingV/LegalTechGov-main

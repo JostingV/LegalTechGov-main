@@ -421,15 +421,6 @@ def _court(c: Case) -> dict:
     return _reply(text, "juez", ["¿En qué estado está la causa?"], ["Expediente SATJE"])
 
 
-def _harness_state(c: Case) -> dict | None:
-    if not (c.deps.harness and c.hdeps() is not None):
-        return None
-    try:
-        return c.deps.harness.case_overview(c.hdeps(), c.file)
-    except Exception:
-        return None
-
-
 SENTENCIAS = {"sentencia", "sentencia_aceptar", "sentencia_negar"}
 
 

@@ -34,7 +34,6 @@ class Settings:
     fabric_gateway_url: str
     fabric_token_file: str
     data_dir: Path
-    workflow_dir: Path
     cases_dir: Path
     assignments_file: Path
     anchor_interval_seconds: int = 15        # cada cuánto se cierra y ancla un lote
@@ -73,7 +72,6 @@ def get_settings() -> Settings:
         fabric_gateway_url=_env("FABRIC_GATEWAY_URL", "https://fabric-gateway:8443").rstrip("/"),
         fabric_token_file=_env("FABRIC_TOKEN_FILE", "/certs/fabric.token"),
         data_dir=data_dir,
-        workflow_dir=Path(_env("WORKFLOW_DIR", "/workflow")),
         cases_dir=Path(_env("CASES_DIR", str(data_dir / "LegalCase"))),
         assignments_file=Path(_env("ASSIGNMENTS_FILE", "/app/seed/case_assignments.json")),
         anchor_interval_seconds=max(5, int(_env("ANCHOR_INTERVAL_SECONDS", "15"))),

@@ -199,18 +199,3 @@ def date_in_filename(stem: str) -> dict | None:
                     "formato": "compacta", "inicio": m.start(), "fin": m.end(), "pagina": None,
                     "rol": "nombre_archivo"}
     return None
-
-
-def parse_iso(value) -> datetime | None:
-    """Fecha del SATJE («2022-06-08 08:07:00.000») o ISO a ``datetime``."""
-    s = str(value or "").strip()
-    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",
-                "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(s[:26], fmt)
-        except ValueError:
-            continue
-    hits = find_dates(s)
-    if hits:
-        return datetime.strptime(hits[0]["fecha"] + " " + (hits[0]["hora"] or "00:00"), "%Y-%m-%d %H:%M")
-    return None
