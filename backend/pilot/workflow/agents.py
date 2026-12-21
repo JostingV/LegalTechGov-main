@@ -14,7 +14,7 @@ from typing import Any
 
 from integration import sha256_hex
 
-from ..expediente.source import case_source_root, ordered_activities, sanitize_case
+from ..causas import case_source_root, ordered_activities, sanitize_case
 from ..xai import XAI_VERSION
 from ..xai.explain import explain_rules, summarize
 from ..xai.extraction import case_documents, date_consistency, extract_document, link_activity, verify_facts, unavailable_document
@@ -150,7 +150,8 @@ class DocumentEvidenceAgent(Agent):
                     documents.append(doc)
                     continue
                 seen_hashes[digest] = path.name
-                doc = extract_document(path, acts=acts, index=index, case_number=number)
+                doc = extract_document(path, acts=acts, index=index, case_number=number,
+                                       cache_dir=PORTS.cases_dir / ".harness_cache" / "ocr")
             except Exception:  # noqa: BLE001 - un documento ilegible no detiene la evaluación
                 documents.append(unavailable_document(path, "UNREADABLE"))
                 continue

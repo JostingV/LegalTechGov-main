@@ -1,8 +1,8 @@
 {
-  "description": "Reglas de asignación de causas para los usuarios de prueba del piloto. No contiene números de causa: se resuelven contra el índice al arrancar.",
-  "rules": [
-    {"subject": "juez.demo", "process": "141", "offset": 0, "limit": 12},
-    {"subject": "revisor.demo", "process": "141", "offset": 0, "limit": 12},
-    {"subject": "investigador.demo", "all": true}
+  "descripcion": "Asignación inicial de causas para los usuarios de prueba. Se aplica solo cuando la tabla de asignaciones está vacía; después el administrador asigna y retira causas desde la página de Administración.",
+  "reglas": [
+    {"usuario": "juez.demo", "numeros": ["01333202200577", "07333202200086", "07333202200092", "09U02202300439"]},
+    {"usuario": "juez.demo", "proceso": "141", "desde": 0, "cantidad": 16},
+    {"usuario": "juez2.demo", "proceso": "141", "desde": 30, "cantidad": 12}
   ]
 }

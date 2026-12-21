@@ -11,8 +11,7 @@ import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from pilot.security.gateway import _match_legacy
-from pilot.security.policy import Perm
+from pilot.zerotrust.politica import ADMIN, JUEZ, regla_para
 from pilot.workflow.mapping import match_activity
 from pilot.xai.harness import service as H
 from pilot.xai.harness.catalog import family_of
@@ -437,12 +436,11 @@ class CorpusPathsTest(unittest.TestCase):
 
 class GatewayTest(unittest.TestCase):
     def test_harness_routes_are_case_scoped(self):
-        for path in ("/api/harness/causa", "/api/harness/documentos", "/api/harness/opciones"):
-            rule = _match_legacy("GET", path)
-            self.assertEqual((rule.permission, rule.case_param), (Perm.CASE_READ, "file"))
-        rule = _match_legacy("POST", "/api/harness/ejecutar")
-        self.assertEqual((rule.permission, rule.case_param), (Perm.WORKFLOW_EVALUATE, "file"))
-        self.assertEqual(_match_legacy("GET", "/api/harness/evaluacion").permission, Perm.RESEARCH_READ)
+        for method, path in (("GET", "/api/harness/causa"), ("GET", "/api/harness/documentos"),
+                             ("GET", "/api/harness/opciones"), ("POST", "/api/harness/ejecutar")):
+            rule = regla_para(method, path)
+            self.assertEqual((set(rule.roles), rule.causa), ({JUEZ}, "file"))
+        self.assertEqual(set(regla_para("GET", "/api/harness/evaluacion").roles), {ADMIN})
 
 
 if __name__ == "__main__":

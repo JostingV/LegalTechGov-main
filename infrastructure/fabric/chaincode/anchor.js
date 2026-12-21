@@ -32,6 +32,6 @@ module.exports = { AuditAnchor };
 if (require.main === module) {
   const ccid = fs.readFileSync('/network/package-id', 'utf8').trim();
   const server = shim.server(new AuditAnchor(), {ccid, address:'0.0.0.0:9999',
-    tlsProps:{key:fs.readFileSync('/tls/server.key'),cert:fs.readFileSync('/tls/server.crt')}});
+    tlsProps:{key:fs.readFileSync('/certs/chaincode/server.key'),cert:fs.readFileSync('/certs/chaincode/server.crt')}});
   server.start();
 }

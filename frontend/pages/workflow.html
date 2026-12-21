@@ -34,7 +34,7 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
      Va la ÚLTIMA: gana por cascada sin !important. -->
 <link rel="stylesheet" href="../assets/css/controls.css?v=20260917g">
 <!-- Sistema visual propio del modulo 06 (escala tipografica y rejillas). -->
-<link rel="stylesheet" href="../assets/css/workflow.css?v=20261221a">
+<link rel="stylesheet" href="../assets/css/workflow.css?v=20261221b">
 <style>
 /* ── Animaciones flujo procesal (tab 06) + COGEP ─────────────────── */
 @keyframes wfDashMove { to { stroke-dashoffset: -48; } }
@@ -80,9 +80,9 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
 </style>
 <!-- Runtime compartido (header/nav, tema, animación de arranque) + lógica propia de esta página -->
 <script src="../assets/js/core.js?v=20260917g" defer></script>
-<script src="../assets/js/tab-workflow.js?v=20261221a" defer></script>
-<script src="../assets/js/tab-pilot.js?v=20261221a" defer></script>
-<script src="../assets/js/tab-harness.js?v=20261221a" defer></script>
+<script src="../assets/js/tab-workflow.js?v=20261221b" defer></script>
+<script src="../assets/js/tab-pilot.js?v=20261221b" defer></script>
+<script src="../assets/js/tab-harness.js?v=20261221b" defer></script>
 </head>
 <body data-page="workflow">
 
@@ -99,7 +99,6 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
 <main>
 <div class="section active wf-page" id="sec-workflow">
   <div class="stitle">WORKFLOW ❱❱ <span id="wf-proc-name" style="color:var(--cyan)"></span></div>
-  <p class="wf-callout"><a href="workflow-operations.html">Lotes de revisión, programaciones y catálogo Open Data →</a></p>
 
   <!-- ── FLUJO PROCESAL BPMN ─────────────────────────────────────── -->
   <section class="panel" aria-labelledby="wf-flow-title">
@@ -211,9 +210,8 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
           <section><h3 class="wfx-label">Blockchain</h3><div id="pilot-integrity"><p class="wf-muted">Evalúe la causa en «Evidencia» para registrar y anclar su resultado.</p></div></section>
           <section><h3 class="wfx-label">Acceso</h3><p id="wf-zt-line" class="hx-text"></p></section>
           <section><h3 class="wfx-label">Datos abiertos</h3>
-            <p class="hx-text">Vista seudonimizada de la causa (sin partes ni funcionarios). No se publica sin aprobación.</p>
-            <div class="hx-actions"><button class="vis-ctrl-btn" onclick="odOpen('jsonld')">⤓ JSON-LD</button>
-              <button class="vis-ctrl-btn" onclick="odOpen('csv')">⤓ CSV</button></div></section>
+            <p class="hx-text">Ninguna causa se publica individualmente: solo estadísticas anónimas de causas ya revisadas por un juez.</p>
+            <div class="hx-actions"><a class="vis-ctrl-btn" href="administracion.html#opendata" style="text-decoration:none">Ver catálogo abierto →</a></div></section>
         </div>
       </div>
     </div>

@@ -13,7 +13,11 @@ import java.security.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Internal HTTPS facade over the official Java Fabric Gateway. No ledger mutation on reads. */
+/**
+ * Puente HTTPS interno sobre el cliente oficial Fabric Gateway para Java (S7).
+ * Tres operaciones: estado de la red, registrar una raíz Merkle y consultarla.
+ * Solo la aplicación, con su token, puede llamarlo; las lecturas no escriben en el ledger.
+ */
 public final class AnchorGateway {
     static final ObjectMapper JSON = new ObjectMapper();
     static final String CHANNEL = "legaltech";
@@ -49,28 +53,11 @@ public final class AnchorGateway {
         return result;
     }
     static void handle(HttpExchange exchange) throws Exception {
-        String caller=((HttpsExchange)exchange).getSSLSession().getPeerPrincipal().getName();
-        if (!Set.of("CN=app","CN=worker").contains(caller)) {
-            reply(exchange,403,Map.of("error","workload_forbidden")); return;
-        }
         if (!MessageDigest.isEqual(("Bearer "+token).getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 Objects.toString(exchange.getRequestHeaders().getFirst("Authorization"),"").getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
             reply(exchange,403,Map.of("error","forbidden")); return;
         }
         String path=exchange.getRequestURI().getPath();
-        if(exchange.getRequestMethod().equals("POST") && path.equals("/legacy")) {
-            byte[] raw=exchange.getRequestBody().readNBytes(16385);
-            if(raw.length>16384) {reply(exchange,413,Map.of("error","body_too_large"));return;}
-            Map<String,Object> rpc=JSON.readValue(raw,Map.class);
-            if(!Set.of("web3_clientVersion","eth_chainId","eth_getCode","eth_call","eth_blockNumber").contains(rpc.get("method"))) {
-                reply(exchange,403,Map.of("error","legacy_read_only"));return;
-            }
-            var request=java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://besu:8545"))
-                .timeout(java.time.Duration.ofSeconds(10)).header("Content-Type","application/json")
-                .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(rpc))).build();
-            var response=java.net.http.HttpClient.newHttpClient().send(request,java.net.http.HttpResponse.BodyHandlers.ofByteArray());
-            reply(exchange,response.statusCode(),JSON.readValue(response.body(),Map.class));return;
-        }
         Contract contract=network.getContract("auditanchor");
         if (exchange.getRequestMethod().equals("GET") && path.equals("/status")) {
             contract.evaluateTransaction("consultarRaiz", "0".repeat(64));
@@ -97,7 +84,7 @@ public final class AnchorGateway {
         reply(exchange,404,Map.of("error","not_found"));
     }
     public static void main(String[] args) throws Exception {
-        token=Files.readString(Path.of("/tls/token")).trim();
+        token=Files.readString(Path.of("/certs/fabric.token")).trim();
         var credentials=TlsChannelCredentials.newBuilder().trustManager(Path.of("/identity/peer-ca.crt").toFile())
             .keyManager(Path.of("/identity/tls/client.crt").toFile(),Path.of("/identity/tls/client.key").toFile()).build();
         var grpc=Grpc.newChannelBuilder("peer0.cj.legaltech.local:7051",credentials).build();
@@ -112,25 +99,15 @@ public final class AnchorGateway {
             .evaluateOptions(o->o.withDeadlineAfter(10,TimeUnit.SECONDS)).endorseOptions(o->o.withDeadlineAfter(15,TimeUnit.SECONDS))
             .submitOptions(o->o.withDeadlineAfter(10,TimeUnit.SECONDS)).commitStatusOptions(o->o.withDeadlineAfter(30,TimeUnit.SECONDS)).connect();
         network=gateway.getNetwork(CHANNEL);
-        char[] password=Files.readString(Path.of("/service-identity/password")).trim().toCharArray();
+        // Certificado HTTPS emitido por la CA del piloto (servicio init).
+        char[] password=Files.readString(Path.of("/certs/gateway/password")).trim().toCharArray();
         var ks=KeyStore.getInstance("PKCS12");
-        try(var in=Files.newInputStream(Path.of("/service-identity/service.p12"))) { ks.load(in,password); }
+        try(var in=Files.newInputStream(Path.of("/certs/gateway/server.p12"))) { ks.load(in,password); }
         var kmf=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()); kmf.init(ks,password);
-        var trusted=KeyStore.getInstance(KeyStore.getDefaultType());trusted.load(null,null);
-        var cf=java.security.cert.CertificateFactory.getInstance("X.509");
-        try(var in=Files.newInputStream(Path.of("/service-identity/ca.crt"))) {trusted.setCertificateEntry("ca",cf.generateCertificate(in));}
-        var params=new java.security.cert.PKIXBuilderParameters(trusted,new java.security.cert.X509CertSelector());
-        try(var in=Files.newInputStream(Path.of("/service-identity/crl.pem"))) {
-            params.addCertStore(java.security.cert.CertStore.getInstance("Collection",new java.security.cert.CollectionCertStoreParameters(cf.generateCRLs(in))));
-        }
-        var checker=(java.security.cert.PKIXRevocationChecker)java.security.cert.CertPathBuilder.getInstance("PKIX").getRevocationChecker();
-        checker.setOptions(Set.of(java.security.cert.PKIXRevocationChecker.Option.PREFER_CRLS,java.security.cert.PKIXRevocationChecker.Option.NO_FALLBACK));
-        params.addCertPathChecker(checker);params.setRevocationEnabled(true);
-        var tmf=TrustManagerFactory.getInstance("PKIX");tmf.init(new CertPathTrustManagerParameters(params));
-        var ssl=SSLContext.getInstance("TLSv1.3"); ssl.init(kmf.getKeyManagers(),tmf.getTrustManagers(),null);
+        var ssl=SSLContext.getInstance("TLSv1.3"); ssl.init(kmf.getKeyManagers(),null,null);
         var server=HttpsServer.create(new InetSocketAddress(8443),32);
         server.setHttpsConfigurator(new HttpsConfigurator(ssl){public void configure(HttpsParameters p){
-            var options=ssl.getDefaultSSLParameters();options.setProtocols(new String[]{"TLSv1.3"});options.setNeedClientAuth(true);p.setSSLParameters(options);
+            var options=ssl.getDefaultSSLParameters();options.setProtocols(new String[]{"TLSv1.3"});p.setSSLParameters(options);
         }});
         server.createContext("/",exchange->{try {handle(exchange);} catch(Exception error) {
             try {failure(exchange,error);} catch(Exception ignored) {exchange.close();}

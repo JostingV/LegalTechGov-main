@@ -1,4 +1,5 @@
 # ADR-017 — Zero Trust en el piloto local
+- **Estado actual (2026-12-20):** reemplazada por [ADR-019](ADR-019-arquitectura-simple-del-piloto.md). Se conserva como registro histórico; describe una arquitectura que ya no se despliega.
 
 - Fecha: 2026-11-25.
 - Estado: implementado y sometido a pruebas locales; las diferencias respecto de la arquitectura complementaria requieren validación académica.

@@ -1,4 +1,5 @@
 # ADR-015 — Arquitectura del piloto: monolito modular hexagonal con plataforma de confianza externa
+- **Estado actual (2026-12-20):** reemplazada por [ADR-019](ADR-019-arquitectura-simple-del-piloto.md). Se conserva como registro histórico; describe una arquitectura que ya no se despliega.
 
 - **Estado:** aceptado (semana 9)
 - **Fecha:** 2026-11-16

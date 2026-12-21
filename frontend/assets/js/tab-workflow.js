@@ -684,8 +684,8 @@ async function wfCasePanel(file){
   if(box) box.hidden=true;
   try{
     const z=await (await fetch('/api/security/context?_='+Date.now())).json();
-    const zs=(z&&z.zero_trust)||{}, zi=(z&&z.identity)||{};
-    setTxt('wf-zt-line', `${zi.subject||'Usuario'} (${(zi.roles||[]).join(', ')||'sin rol'}) · cada solicitud se verifica con Keycloak y solo se accede a causas asignadas · modo ${(zs.mode||'enforce').toUpperCase()}.`);
+    const zi=(z&&z.identity)||{};
+    setTxt('wf-zt-line', `${zi.subject||'Usuario'} (${zi.role||'sin rol'}) · cada solicitud se verifica con Keycloak, solo se abren causas asignadas y cada acceso queda en la bitácora.`);
   }catch(e){ setTxt('wf-zt-line','No se pudo leer el contexto de acceso.'); }
 }
 
@@ -730,12 +730,6 @@ function renderSaludPanel(j, failed){
       </details>`;
     }).join('') + (off?`<p class="wf-muted">${off} regla(s) no aplican o no tienen datos suficientes en esta causa.</p>`:'');
   }
-}
-
-function odOpen(fmt){
-  const file=wfState.causa&&wfState.causa.file;
-  if(!file) return;
-  window.open('/api/opendata?file='+encodeURIComponent(file)+'&format='+fmt,'_blank');
 }
 
 // Render compartido del resultado de /api/cogep/analisis (banner + hallazgos)

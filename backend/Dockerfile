@@ -1,5 +1,5 @@
 # ══════════════════════════════════════════════════════════
-#  LegalTechGov — Piloto módulo 06 (API + BFF + trabajador)
+#  LegalTechGov — Piloto módulo 06 (API + portal)
 #  Imagen mínima: sin Node.js, sin herramientas de desarrollo,
 #  usuario sin privilegios, sin recarga en caliente.
 # ══════════════════════════════════════════════════════════
@@ -26,9 +26,8 @@ COPY pilot ./pilot
 COPY seed ./seed
 
 USER app
-EXPOSE 8080
+EXPOSE 8443
 
-HEALTHCHECK --interval=20s --timeout=5s --start-period=30s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/health')" || exit 1
-
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1"]
+# HTTPS directo con el certificado emitido por el servicio init (volumen /certs).
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8443", "--no-access-log", \
+     "--ssl-certfile", "/certs/app/server.crt", "--ssl-keyfile", "/certs/app/server.key"]

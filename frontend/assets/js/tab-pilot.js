@@ -1,8 +1,8 @@
 // ════════════════════════════════════════════════════════════════════
 //  PILOTO INTEGRADO — Módulo 06 (Plan TIC)
-//  · Sesión Zero Trust con Keycloak (BFF: el navegador nunca ve tokens)
-//  · Evaluación con el orquestador de agentes y revisión humana
-//  · Evidencia anclada en Fabric, compatibilidad Besu y recibos del testigo
+//  · Sesión Zero Trust con Keycloak (el navegador nunca ve los tokens)
+//  · Workflow: los agentes proponen y el juez confirma, corrige o rechaza
+//  · Blockchain: la huella del resultado se ancla en Hyperledger Fabric
 //  Todo el contenido dinámico se inserta escapado (pEsc) o con textContent.
 //  Estilos: assets/css/workflow.css (sin tamaños de letra en línea).
 // ════════════════════════════════════════════════════════════════════
@@ -11,7 +11,9 @@ const PILOT = { me: null, cases: {}, caseRef: null, evaluation: null };
 const pEsc = s => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-const pHas = perm => !!(PILOT.me && (PILOT.me.permissions || []).includes(perm));
+const pRole = () => (PILOT.me && PILOT.me.role) || '';
+const pIsJudge = () => pRole() === 'juez';
+const ROLE_TXT = { juez: 'Juez', administrador: 'Administrador' };
 const pShort = h => (h ? String(h).slice(0, 10) + '…' + String(h).slice(-6) : '—');
 const pDate = iso => { try { return new Date(iso).toLocaleString('es-EC', { dateStyle: 'medium', timeStyle: 'short' }); } catch (e) { return iso || '—'; } };
 const pKv = rows => rows.map(([k, v, full]) =>
@@ -35,11 +37,11 @@ async function pilotLoadSession() {
   const { body } = await pFetch('/auth/me');
   const id = body && body.identity;
   PILOT.me = id && id.authenticated ? id : null;
-  pilotRenderSession(PILOT.me, body && body.zero_trust_mode);
+  pilotRenderSession(PILOT.me);
   return PILOT.me;
 }
 
-function pilotRenderSession(me, mode) {
+function pilotRenderSession(me) {
   let bar = document.getElementById('pilot-session');
   if (!bar) {
     bar = document.createElement('div');
@@ -52,15 +54,16 @@ function pilotRenderSession(me, mode) {
   if (!me) {
     bar.innerHTML = `<span class="wf-session__icon" aria-hidden="true">🛡</span>
       <div class="wf-session__text"><b>Acceso protegido por Zero Trust.</b>
-        <span class="wf-session__meta">Inicie sesión con su cuenta del piloto local (Keycloak). Las causas requieren una sesión autorizada.</span></div>
+        <span class="wf-session__meta">Inicie sesión con su cuenta del piloto (Keycloak). Cada juez ve solo sus causas asignadas.</span></div>
       <a class="vis-ctrl-btn" href="/auth/login?next=${next}" style="text-decoration:none">🔐 Iniciar sesión</a>`;
     return;
   }
   bar.innerHTML = `<span class="wf-session__icon" aria-hidden="true">🛡</span>
     <div class="wf-session__text"><b id="pilot-user"></b> <span id="pilot-roles" class="wf-session__meta"></span></div>
+    ${me.role === 'administrador' ? '<a class="vis-ctrl-btn" href="administracion.html" style="text-decoration:none">Administración →</a>' : ''}
     <button class="vis-ctrl-btn" onclick="pilotLogout()">Cerrar sesión</button>`;
   document.getElementById('pilot-user').textContent = me.subject;
-  document.getElementById('pilot-roles').textContent = (me.roles || []).join(', ') || 'sin rol';
+  document.getElementById('pilot-roles').textContent = ROLE_TXT[me.role] || 'sin rol';
 }
 
 async function pilotLogout() {
@@ -68,43 +71,9 @@ async function pilotLogout() {
   location.href = (body && body.logout_url) || '/pages/workflow.html';
 }
 
-async function pilotLoadSecurity() {
-  if (!pHas('audit:read')) return;
-  let panel = document.getElementById('pilot-security');
-  if (!panel) {
-    panel = document.createElement('section'); panel.id = 'pilot-security'; panel.className = 'panel';
-    panel.setAttribute('aria-label', 'Seguridad del piloto');
-    document.getElementById('pilot-session').insertAdjacentElement('afterend', panel);
-  }
-  const [status, alerts] = await Promise.all([pFetch('/api/v1/security/status'), pFetch('/api/v1/security/alerts')]);
-  if (!status.ok || !alerts.ok) { panel.textContent = 'No se pudo consultar el estado de seguridad.'; return; }
-  const s = status.body;
-  const labels = {REPEATED_ACCESS_DENIAL:'Accesos denegados repetidos', MTLS_REJECTED:'Conexión de servicio rechazada',
-    CERTIFICATE_REVOKED:'Certificado retirado', CERTIFICATE_EXPIRING:'Certificado próximo a vencer', INTEGRITY_DIVERGENCE:'Divergencia de integridad'};
-  panel.innerHTML = `<div class="ph"><h2 class="ptitle">Seguridad del piloto local</h2>
-    <button class="vis-ctrl-btn" onclick="pilotLoadSecurity()">Actualizar</button></div>
-    <div class="pbody"><p>Directorio local. La federación institucional aún no está validada.</p>
-    <dl class="wf-kv">${pKv([
-      ['Validación de sesión en cada petición', s.online_token_introspection ? 'Activa' : 'Inactiva'],
-      ['Vigencia máxima de asignación', s.assignment_max_age_seconds + ' segundos'],
-      ['Conciliación de asignaciones', s.assignment_reconcile_seconds + ' segundos'],
-      ['Asignaciones caducadas', s.stale_assignments], ['Alertas sin atender', s.open_alerts]])}</dl>
-    <div class="xai-list">${(alerts.body.items || []).slice(0,20).map(a => `<article class="wf-card">
-      <b>${pEsc(labels[a.kind] || a.kind)}</b><span> · ${pEsc(pDate(a.created_at))}</span>
-      <p>${a.acknowledged_at ? 'Atendida' : 'Pendiente de atención'} · Evidencia ${pEsc(pShort(a.integrity_record_id))}</p>
-      ${!a.acknowledged_at && pHas('security:manage') ? `<button class="vis-ctrl-btn" data-alert="${pEsc(a.id)}">Marcar como atendida</button>` : ''}
-      </article>`).join('') || '<p>No hay alertas registradas.</p>'}</div></div>`;
-  panel.querySelectorAll('[data-alert]').forEach(button => button.addEventListener('click', async () => {
-    button.disabled = true;
-    const response = await pFetch('/api/v1/security/alerts/' + encodeURIComponent(button.dataset.alert) + '/acknowledge', {method:'POST'});
-    if (response.ok) await pilotLoadSecurity();
-    else { button.disabled = false; button.textContent = 'No se pudo atender; reintentar'; }
-  }));
-}
-
 async function pilotLoadCases() {
-  if (!pHas('case:read')) return;
-  const { ok, body } = await pFetch('/api/v1/cases');
+  if (!pIsJudge()) return;
+  const { ok, body } = await pFetch('/api/v1/causas');
   if (!ok) return;
   PILOT.cases = {};
   (body.items || []).forEach(c => { PILOT.cases[c.legacy_file] = c; });
@@ -122,7 +91,6 @@ function pilotPanel() {
         <div class="pilot-actions__buttons">
           <button class="vis-ctrl-btn" id="pilot-eval-btn" onclick="pilotEvaluate()">⚙ Evaluar con agentes</button>
           <button class="vis-ctrl-btn" id="pilot-verify-case-btn" onclick="pilotVerifyCase()">🔎 Verificar expediente</button>
-          <button class="vis-ctrl-btn" id="pilot-anchor-btn" onclick="pilotAnchorNow()" hidden>⛓ Anclar ahora</button>
         </div>
       </div>
       <div id="pilot-result" class="pilot-layout" hidden></div>`;
@@ -144,60 +112,43 @@ window.pilotOnCase = async function (file) {
   if (integ) integ.innerHTML = '<p class="wf-muted">Evalúe la causa en «Evidencia» para registrar y anclar su resultado.</p>';
   if (!PILOT.caseRef) { panel.innerHTML = '<p class="wf-muted">Esta causa no está registrada en el piloto.</p>'; delete panel.dataset.ready; return; }
   pilotPanel();
-  document.getElementById('pilot-eval-btn').hidden = !pHas('workflow:evaluate');
-  document.getElementById('pilot-anchor-btn').hidden = !pHas('integrity:anchor');
+  document.getElementById('pilot-eval-btn').hidden = !pIsJudge();
   document.getElementById('pilot-result').hidden = true;
   const badge = document.getElementById('pilot-badge');
   badge.textContent = 'Sin evaluar'; badge.style.color = '';
   pilotSetStatus('Consultando evaluaciones previas…');
-  const { ok, body } = await pFetch('/api/v1/workflow-evaluations?case_ref=' + encodeURIComponent(PILOT.caseRef));
+  const { ok, body } = await pFetch('/api/v1/evaluaciones?case_ref=' + encodeURIComponent(PILOT.caseRef));
   if (ok && body.items && body.items.length) {
     await pilotShowEvaluation(body.items[0].evaluation_id);
     pilotSetStatus(body.items.length > 1 ? `Se muestra la más reciente de ${body.items.length} evaluaciones.` : '');
   } else {
-    pilotSetStatus('Aún no evaluada. «Evaluar con agentes» revisa reglas, documentos y fechas, y registra el resultado en blockchain.');
+    pilotSetStatus('Aún no evaluada. «Evaluar con agentes» revisa reglas, documentos y fechas; usted decide si confirma el resultado.');
   }
   const requested = new URLSearchParams(location.search).get('evaluation_id');
   if (requested && /^[0-9a-f-]{36}$/.test(requested)) {
-    const selected = await pFetch('/api/v1/workflow-evaluations/' + encodeURIComponent(requested));
+    const selected = await pFetch('/api/v1/evaluaciones/' + encodeURIComponent(requested));
     if (selected.ok && selected.body.case_ref === PILOT.caseRef) {
       PILOT.evaluation = selected.body; pilotRenderEvaluation(selected.body);
     }
   }
-  const runs = await pFetch('/api/v1/workflow-runs?case_ref=' + encodeURIComponent(PILOT.caseRef));
-  const active = runs.ok && (runs.body.items || []).find(r => ['QUEUED','RUNNING','RETRY_WAIT'].includes(r.status));
-  if (active) await pilotWatchRun(active.id, PILOT.caseRef);
 };
 
 async function pilotEvaluate() {
   if (!PILOT.caseRef) return;
-  pilotSetStatus('⏳ Orquestando los agentes…');
-  const key = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now());
-  const { status, body } = await pFetch('/api/v1/workflow-runs', {
-    method: 'POST', headers: { 'Idempotency-Key': key },
-    body: JSON.stringify({ case_ref: PILOT.caseRef, purpose: 'JUDICIAL_SUPPORT' }),
-  });
-  if (status !== 202) { pilotSetStatus('No se pudo iniciar: ' + (body.title || body.code || status), 'var(--bad)'); return; }
-  await pilotWatchRun(body.id, PILOT.caseRef);
-}
-
-async function pilotWatchRun(runId, caseRef) {
-  if (PILOT.caseRef !== caseRef) return;
-  const {ok, body} = await pFetch('/api/v1/workflow-runs/' + encodeURIComponent(runId));
-  if (!ok) { pilotSetStatus('No se pudo consultar la ejecución. Puede recuperar su avance al seleccionar esta causa.'); return; }
-  if (body.evaluation_id) {
-    await pilotShowEvaluation(body.evaluation_id);
-    pilotSetStatus('Flujo completado: ' + body.step + ' pasos guardados. ' + (body.status === 'AWAITING_REVIEW' ? 'Pendiente de revisión humana.' : 'Resultado disponible.'), 'var(--ok)');
-  } else if (['FAILED','CANCELLED'].includes(body.status)) {
-    pilotSetStatus('Ejecución ' + body.status + ': ' + (body.error_code || 'cancelada por el solicitante') + '. Puede iniciar otra evaluación.', 'var(--bad)');
-  } else {
-    pilotSetStatus('Ejecución ' + body.status + ' · paso ' + body.step + '/' + body.total_steps + ' · intento ' + body.attempts + '. El progreso está guardado.');
-    setTimeout(() => pilotWatchRun(runId, caseRef).catch(() => pilotSetStatus('Conexión interrumpida. El trabajo sigue guardado.')), 2000);
-  }
+  const caseRef = PILOT.caseRef, btn = document.getElementById('pilot-eval-btn');
+  if (btn) btn.disabled = true;
+  pilotSetStatus('⏳ Los agentes revisan actuaciones, plazos, documentos y norma aplicable…');
+  try {
+    const { status, body } = await pFetch('/api/v1/evaluaciones', { method: 'POST', body: JSON.stringify({ case_ref: caseRef }) });
+    if (PILOT.caseRef !== caseRef) return;
+    if (status !== 201) { pilotSetStatus('No se pudo evaluar: ' + (body.title || body.error || status), 'var(--bad)'); return; }
+    PILOT.evaluation = body; pilotRenderEvaluation(body);
+    pilotSetStatus('Propuesta lista. Revísela y registre su decisión; la huella del resultado se anclará en Fabric.', 'var(--ok)');
+  } finally { if (btn) btn.disabled = false; }
 }
 
 async function pilotShowEvaluation(id) {
-  const { ok, body } = await pFetch('/api/v1/workflow-evaluations/' + encodeURIComponent(id));
+  const { ok, body } = await pFetch('/api/v1/evaluaciones/' + encodeURIComponent(id));
   if (ok) { PILOT.evaluation = body; pilotRenderEvaluation(body); }
 }
 
@@ -397,9 +348,8 @@ function pilotRenderEvaluation(ev) {
 
   const reviews = (ev.reviews || []).map(r => `<p class="review-item">✔ <b>${pEsc(REVIEW_TXT[r.decision] || r.decision)}</b>
       por ${pEsc(r.reviewer)} · ${pEsc(pDate(r.created_at))}${r.comment ? `<br><span class="wf-muted">“${pEsc(r.comment)}”</span>` : ''}</p>`).join('');
-  const canReview = pHas('workflow:review') && ['PENDING','NOT_REQUIRED'].includes(ev.review_status) && PILOT.me && PILOT.me.subject !== ev.requested_by;
-  const reviewHint = ev.review_status === 'PENDING' && !canReview
-    ? '<p class="wf-muted">Pendiente: debe registrarla un usuario con rol de revisor distinto de quien solicitó la evaluación.</p>' : '';
+  const canReview = pIsJudge() && ev.review_status === 'PENDING';
+  const reviewHint = '';
   const s = ev.summary || {};
 
   const m = xai.metrics || {};
@@ -413,8 +363,9 @@ function pilotRenderEvaluation(ev) {
         <div><b>${pEsc(m.rules_with_norm_text ?? '—')}<small>/${pEsc(m.rules ?? '—')}</small></b><span>reglas con su artículo recuperado</span></div>
       </div>
     </div>
-    <section class="pilot-block" aria-label="Revisión humana">
-      <h3 class="wfx-label">Revisión humana</h3>
+    <section class="pilot-block" aria-label="Decisión del juez">
+      <h3 class="wfx-label">Decisión del juez</h3>
+      <p class="wf-muted">Los agentes proponen; la decisión es suya y queda registrada en la blockchain.</p>
       ${reviews || '<p class="wf-muted">Sin revisión registrada.</p>'}
       ${reviewHint}
       ${canReview ? `<label class="wf-field"><span>Observación (obligatoria al corregir o rechazar)</span>
@@ -464,7 +415,7 @@ async function pilotLegalSearch() {
   const out = document.getElementById('pilot-legal-results');
   if (q.trim().length < 3) { out.innerHTML = '<p class="wf-muted">Escriba al menos 3 caracteres.</p>'; return; }
   out.innerHTML = '<p class="wf-muted">Buscando…</p>';
-  const { ok, body } = await pFetch('/api/v1/xai/legal-search?q=' + encodeURIComponent(q.trim()));
+  const { ok, body } = await pFetch('/api/v1/xai/busqueda-legal?q=' + encodeURIComponent(q.trim()));
   if (!ok) { out.innerHTML = '<p class="wf-bad">No se pudo consultar el índice normativo.</p>'; return; }
   out.innerHTML = (body.items || []).map(r => `<div class="xai-norm">
       <div class="xai-norm__head"><b>${pEsc(r.article)}</b> · ${pEsc(r.title)} <span class="wf-muted">pág. ${pEsc(r.page)} ·
@@ -473,65 +424,40 @@ async function pilotLegalSearch() {
       <blockquote class="xai-quote">${pEsc(r.excerpt)}</blockquote></div>`).join('') || '<p class="wf-muted">Sin resultados.</p>';
 }
 
-function pilotTechChain() { /* la integridad se muestra en su pestaña */ }
-
 async function pilotLoadProof(recordId) {
   const el = document.getElementById('pilot-proof');
   if (!el || !recordId) return;
-  const { ok, body } = await pFetch('/api/v1/integrity/records/' + encodeURIComponent(recordId) + '/proof');
+  const { ok, body } = await pFetch('/api/v1/blockchain/registros/' + encodeURIComponent(recordId));
   if (!ok) { el.innerHTML = '<p class="wf-muted">Sin acceso a la prueba de integridad.</p>'; return; }
-  if (body.status !== 'ANCHORED') {
-    el.innerHTML = `<p class="hx-text"><span class="wf-chip wf-warn">${pEsc(body.status)}</span> En cola para anclarse en la red; se actualiza solo.</p>`;
-    pilotTechChain('Evidencia pendiente de anclaje (' + body.status + ').', 'wf-warn');
+  if (body.estado !== 'ANCLADO') {
+    el.innerHTML = `<p class="hx-text"><span class="wf-chip wf-warn">${body.estado === 'PENDIENTE_DE_LOTE' ? 'En cola' : 'Anclando'}</span>
+      La huella del resultado se agrupará en un lote y su raíz se escribirá en Hyperledger Fabric. Se actualiza sola.</p>`;
     setTimeout(() => { if (PILOT.evaluation && PILOT.evaluation.integrity_record_id === recordId) pilotLoadProof(recordId); }, 6000);
     return;
   }
   el.innerHTML = `<p class="hx-text"><span class="wf-chip wf-ok">✔ Anclada</span>
-      en el bloque ${pEsc(body.block_number)} de ${body.backend === 'fabric' ? 'Hyperledger Fabric' : 'Besu'}: el resultado de la evaluación no puede alterarse sin que se detecte.</p>
+      en el bloque ${pEsc(body.bloque)} de Hyperledger Fabric: si alguien altera el resultado en la base de datos, la verificación lo detecta.</p>
     <details class="hx-more"><summary>Datos del anclaje</summary>
     <dl class="wf-kv">${pKv([
-      ['Red', body.backend === 'fabric' ? 'Hyperledger Fabric · Raft · canal ' + body.channel : 'Besu QBFT · cadena ' + body.chain_id],
-      ['Bloque', body.block_number],
-      ['Transacción', pShort(body.tx_hash), body.tx_hash],
-      ['Raíz Merkle', pShort(body.merkle_root), body.merkle_root],
-      ['Posición', `hoja ${body.leaf_index + 1} de ${body.tree_size} · prueba de ${(body.inclusion_path || []).length} nodos`],
-      ['Contrato', pShort(body.contract_address), body.contract_address],
-      ['Testigo', body.witness_status || 'PENDING'],
-      ['Esquema del registro', body.record_schema_version === 2 ? 'S7 · JCS · sal de 32 bytes' : 'Versión anterior conservada'],
-    ])}</dl><p class="wf-muted">Testigo local de laboratorio: no aporta independencia institucional.</p>
-    <div class="hx-actions"><button class="vis-ctrl-btn" onclick="pilotExportProof()">Descargar prueba</button>
-    <button class="vis-ctrl-btn" onclick="pilotShowTrace()">Ver procedencia</button></div>
-    <div id="pilot-record-trace" class="wf-muted"></div></details>`;
-  pilotTechChain(`Evidencia anclada en el bloque ${body.block_number} (${body.backend === 'fabric' ? 'Fabric' : 'Besu'}).`, 'wf-ok');
-}
-
-async function pilotExportProof() {
-  if (!PILOT.evaluation) return;
-  const { ok, body } = await pFetch('/api/v1/integrity/records/' + encodeURIComponent(PILOT.evaluation.integrity_record_id) + '/export');
-  if (!ok) { pilotSetStatus('No se pudo exportar la prueba.', 'var(--bad)'); return; }
-  const url = URL.createObjectURL(new Blob([JSON.stringify(body, null, 2)], {type:'application/json'}));
-  const link = document.createElement('a'); link.href = url; link.download = 'prueba-integridad.json'; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-async function pilotShowTrace() {
-  if (!PILOT.evaluation) return;
-  const { ok, body } = await pFetch('/api/v1/integrity/records/' + encodeURIComponent(PILOT.evaluation.integrity_record_id) + '/trace');
-  const el = document.getElementById('pilot-record-trace');
-  if (!el) return;
-  el.textContent = ok ? JSON.stringify(body, null, 2) : 'No se pudo consultar la procedencia.';
-  el.style.whiteSpace = 'pre-wrap'; el.style.overflowWrap = 'anywhere';
+      ['Red', body.red],
+      ['Bloque', body.bloque],
+      ['Transacción', pShort(body.tx_id), body.tx_id],
+      ['Huella del resultado', pShort(body.huella), body.huella],
+      ['Raíz Merkle del lote', pShort(body.raiz), body.raiz],
+      ['Posición', `registro ${body.posicion + 1} de ${body.tamano_lote} · prueba de ${(body.camino_merkle || []).length} nodos`],
+      ['Anclado', pDate(body.anclado_en), body.anclado_en],
+    ])}</dl></details>`;
 }
 
 async function pilotVerifyRecord() {
   const el = document.getElementById('pilot-verify');
   if (!PILOT.evaluation) return;
-  el.style.color = ''; el.textContent = '⏳ Recalculando la hoja y la prueba, y leyendo la raíz desde la cadena…';
-  const { body } = await pFetch('/api/v1/workflow-evaluations/' + encodeURIComponent(PILOT.evaluation.evaluation_id) + '/verify', { method: 'POST' });
+  el.style.color = ''; el.textContent = '⏳ Recalculando la huella y leyendo la raíz guardada en Fabric…';
+  const { body } = await pFetch('/api/v1/evaluaciones/' + encodeURIComponent(PILOT.evaluation.evaluation_id) + '/verificar', { method: 'POST' });
   const okv = body.status === 'VERIFIED';
-  const LABELS = { payload_matches_leaf: 'registro = hoja', inclusion_proof_vs_db_root: 'prueba vs. base', inclusion_proof_vs_chain_root: 'prueba vs. cadena', chain_record_count_matches: 'tamaño del lote' };
-  Object.assign(LABELS, { result_matches_record: 'explicación y resultado', evidence_matches_hash: 'evidencia completa', schema_matches: 'versión de integridad', evaluation_id_matches: 'evaluación original' });
-  LABELS.document_sources_unchanged = 'archivos originales sin cambios';
+  const LABELS = { result_matches_record: 'resultado = huella registrada', contenido_intacto: 'huella intacta',
+    incluido_en_lote: 'incluida en el lote Merkle', raiz_igual_a_fabric: 'raíz igual a la de Fabric',
+    document_sources_unchanged: 'documentos originales sin cambios', review_record_verified: 'decisión del juez verificada' };
   el.innerHTML = `<b class="${okv ? 'wf-ok' : 'wf-bad'}">${okv ? '✔ VERIFICADA' : '✘ ' + pEsc(body.status || 'ERROR')}</b><br>` +
     Object.entries(body.checks || {}).map(([k, v]) => `${v ? '✔' : '✘'} ${pEsc(LABELS[k] || k)}`).join(' · ');
 }
@@ -539,7 +465,7 @@ async function pilotVerifyRecord() {
 async function pilotVerifyCase() {
   if (!PILOT.caseRef) return;
   pilotSetStatus('⏳ Recalculando la huella del expediente y comparándola con la evaluación anclada…');
-  const { status, body } = await pFetch('/api/v1/cases/' + encodeURIComponent(PILOT.caseRef) + '/integrity');
+  const { status, body } = await pFetch('/api/v1/causas/' + encodeURIComponent(PILOT.caseRef) + '/integridad');
   if (status === 404) { pilotSetStatus('Primero evalúe la causa: no hay una huella anclada con la cual comparar.', 'var(--warn)'); return; }
   if (status !== 200) { pilotSetStatus('No se pudo verificar: ' + (body.title || status), 'var(--bad)'); return; }
   const integro = body.verdict === 'INTEGRO';
@@ -550,23 +476,13 @@ async function pilotVerifyCase() {
 async function pilotReview(decision) {
   if (!PILOT.evaluation) return;
   const comment = (document.getElementById('pilot-review-comment') || {}).value || '';
-  const { status, body } = await pFetch('/api/v1/workflow-evaluations/' + encodeURIComponent(PILOT.evaluation.evaluation_id) + '/reviews', {
+  const { status, body } = await pFetch('/api/v1/evaluaciones/' + encodeURIComponent(PILOT.evaluation.evaluation_id) + '/revision', {
     method: 'POST', body: JSON.stringify({ decision, comment }),
   });
   if (status !== 201) { pilotSetStatus('Revisión rechazada: ' + (body.title || body.code || status), 'var(--bad)'); return; }
   PILOT.evaluation = body;
   pilotRenderEvaluation(body);
-  pilotSetStatus('Revisión humana registrada y enviada a anclaje.', 'var(--ok)');
-}
-
-async function pilotAnchorNow() {
-  pilotSetStatus('⏳ Cerrando el lote Merkle y registrándolo en la red…');
-  const { status, body } = await pFetch('/api/v1/integrity/anchor-batches', { method: 'POST' });
-  if (status !== 200) { pilotSetStatus('No se pudo anclar: ' + (body.title || status), 'var(--bad)'); return; }
-  const n = (body.anchoring || []).filter(r => r.status === 'ANCHORED').length;
-  const pending = (body.anchoring || []).some(r => r.status !== 'ANCHORED');
-  pilotSetStatus(pending ? 'Hay lotes pendientes o en conflicto. El trabajador conservará los pendientes y reintentará.' : n ? `${n} lote(s) anclado(s) en la cadena.` : 'No había registros pendientes de anclaje.', pending ? 'var(--warn)' : 'var(--ok)');
-  if (PILOT.evaluation) pilotLoadProof(PILOT.evaluation.integrity_record_id);
+  pilotSetStatus('Decisión registrada; su huella se anclará en Fabric.', 'var(--ok)');
 }
 
 // ── Arranque: la página solo carga datos con una sesión válida ────────
@@ -581,7 +497,6 @@ async function pilotAnchorNow() {
       return;
     }
     await pilotLoadCases();
-    await pilotLoadSecurity();
     if (typeof legacyBoot === 'function') legacyBoot();
     pilotSelectProcess141();
     pilotSelectRequestedCase();

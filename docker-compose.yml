@@ -1,265 +1,277 @@
-# ══════════════════════════════════════════════════════════
-#  LegalTechGov — Piloto integrado del módulo 06 (Plan TIC)
+# ══════════════════════════════════════════════════════════════════════
+#  LegalTechGov — Piloto del módulo 06 (Plan TIC)
 #
-#  app        API FastAPI + BFF OIDC + frontend del módulo 06   → http://localhost:8082
-#  worker     Lotes Merkle y anclaje en blockchain (mismo código)
-#  postgres   Persistencia: un esquema por contexto acotado
-#  keycloak   Proveedor de identidad OIDC (Zero Trust)            → http://localhost:8180
-#  fabric     Blockchain S7: 2 peers, 1 orderer Raft, Gateway Java y testigo HTTPS
-#  besu       Verificación de anclajes históricos (QBFT)
+#  Aplicación      app        FastAPI + portal web (HTTPS)  → https://localhost:8443
+#  Zero Trust      keycloak   Proveedor de identidad OIDC   → https://localhost:8444
+#  Datos           postgres   Una base, un esquema, 7 tablas (solo red interna)
+#  Blockchain (S7) fabric-*   1 canal, 2 peers, 1 orderer Raft, contrato y gateway Java
+#  Preparación     init       Certificados, token de Fabric y usuarios de prueba (una vez)
 #
 #  Arranque:  docker compose up -d --build
 #  Requiere:  .env con los secretos (copiar desde .env.example)
-# ══════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════
 
 name: legaltechgov-pilot
-include:
-  - compose.blockchain.yml
-  - compose.security.yml
 
 x-app-env: &app-env
-  ENVIRONMENT: development
-  ZERO_TRUST_MODE: ${ZERO_TRUST_MODE:-enforce}
-  DATABASE_URL: postgresql+psycopg://ltg_api@postgres:5432/legaltechgov
-  DATABASE_TLS: "1"
-  DATABASE_BOOTSTRAP: "0"
-  SECRETS_FILE: /identity/secrets.json
-  DATA_KEY_FILE: /identity/encryption.json
-  SERVICE_TLS_CA: /identity/ca-and-crl.pem
-  SERVICE_TLS_CERT: /identity/service.crt
-  SERVICE_TLS_KEY: /identity/service.key
-  SECURITY_MANAGER_URL: https://security-manager:8443
-  APP_PUBLIC_URL: https://localhost:${LTG_HTTPS_PORT:-8443}
-  ALLOWED_ORIGINS: https://localhost:${LTG_HTTPS_PORT:-8443},https://127.0.0.1:${LTG_HTTPS_PORT:-8443}
-  SESSION_COOKIE_SECURE: "1"
-  OIDC_ISSUER: https://localhost:${KEYCLOAK_HTTPS_PORT:-8444}/realms/legaltechgov
-  OIDC_INTERNAL_BASE: https://edge:9443/realms/legaltechgov
-  OIDC_INTROSPECTION: "1"
-  TOKEN_MAX_LIFETIME_SECONDS: ${TOKEN_MAX_LIFETIME_SECONDS:-300}
+  APP_PUBLIC_URL: https://localhost:8443
+  DB_HOST: postgres
+  DB_NAME: legaltechgov
+  DB_USER: legaltech
+  DB_PASSWORD: ${POSTGRES_PASSWORD:?definir en .env}
+  OIDC_ISSUER: https://localhost:8444/realms/legaltechgov
+  OIDC_INTERNAL_BASE: https://keycloak:8443/realms/legaltechgov
   OIDC_CLIENT_ID: legaltech-portal
+  OIDC_CLIENT_SECRET: ${LTG_PORTAL_CLIENT_SECRET:?definir en .env}
   OIDC_AUDIENCE: legaltech-api
-  BESU_RPC_URL: https://fabric-gateway:8443/legacy
-  ANCHOR_BACKEND: fabric
+  CASE_PSEUDONYM_KEY: ${CASE_PSEUDONYM_KEY:?definir en .env}
+  TLS_CA_FILE: /certs/ca.crt
   FABRIC_GATEWAY_URL: https://fabric-gateway:8443
-  BLOCKCHAIN_TLS_CA: /identity/ca-and-crl.pem
-  BLOCKCHAIN_TOKEN_FILE: /trust/token
-  WITNESS_URL: ${WITNESS_URL:-https://witness:8443}
-  WITNESS_PUBLIC_KEY_FILE: ${WITNESS_PUBLIC_KEY_FILE:-/trust/witness.pub}
-  WITNESS_TLS_CA: ${WITNESS_TLS_CA:-/identity/ca-and-crl.pem}
-  WITNESS_TOKEN_FILE: ${WITNESS_TOKEN_FILE:-/trust/witness.token}
-  WITNESS_INDEPENDENT: ${WITNESS_INDEPENDENT:-0}
-  INTEGRITY_VERIFY_INTERVAL_SECONDS: ${INTEGRITY_VERIFY_INTERVAL_SECONDS:-300}
-  INTEGRITY_VERIFY_BATCH_SIZE: ${INTEGRITY_VERIFY_BATCH_SIZE:-100}
-  WITNESS_PUBLISH_INTERVAL_SECONDS: ${WITNESS_PUBLISH_INTERVAL_SECONDS:-30}
-  BATCH_MAX_RECORDS: ${BATCH_MAX_RECORDS:-50}
-  BATCH_MAX_AGE_SECONDS: ${BATCH_MAX_AGE_SECONDS:-20}
-  WORKER_INTERVAL_SECONDS: ${WORKER_INTERVAL_SECONDS:-5}
-  RETENTION_DAYS_JSON: ${RETENTION_DAYS_JSON-}
-  DATA_DIR: /data
+  FABRIC_TOKEN_FILE: /certs/fabric.token
   ASSIGNMENTS_FILE: /app/seed/case_assignments.json
-  ASSIGNMENT_MAX_AGE_SECONDS: ${ASSIGNMENT_MAX_AGE_SECONDS:-300}
-  ASSIGNMENT_RECONCILE_SECONDS: ${ASSIGNMENT_RECONCILE_SECONDS:-60}
-  SESSION_IDLE_SECONDS: ${SESSION_IDLE_SECONDS:-900}
-  SESSION_MAX_SECONDS: ${SESSION_MAX_SECONDS:-28800}
+  DATA_DIR: /data
 
 services:
 
+  # ── Preparación (se ejecuta una vez y termina) ───────────────────────────
+  init:
+    build: ./backend
+    image: legaltechgov/pilot:2.0
+    user: "0:0"
+    entrypoint: ["python", "/init/init.py"]
+    environment:
+      APP_PUBLIC_URL: https://localhost:8443
+      OIDC_CLIENT_SECRET: ${LTG_PORTAL_CLIENT_SECRET:?definir en .env}
+    volumes:
+      - ./infrastructure/init:/init:ro
+      - ./infrastructure/keycloak:/template:ro
+      - ./storage/security:/exports            # ca.crt y contraseñas de prueba (no se versionan)
+      - ca-privada:/ca                         # clave de la CA: solo la ve init
+      - certificados:/certs
+      - keycloak-realm:/realm
+    restart: "no"
+
+  # ── Aplicación ───────────────────────────────────────────────────────────
   app:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    image: legaltechgov/pilot:week9
+    build: ./backend
+    image: legaltechgov/pilot:2.0
     container_name: ltg-app
-    command: ["sh", "-c", "umask 0007; exec uvicorn main:app --uds /backend/app.sock --no-access-log --proxy-headers --forwarded-allow-ips='*'"]
     environment: *app-env
+    ports:
+      - "127.0.0.1:8443:8443"
     volumes:
       - ./storage/data:/data                       # conocimiento COGEP y causas (las causas no se versionan)
       - ./storage/workflow:/workflow:ro            # flujos BPMN (Proceso 141)
       - ./storage/digitalShadow:/digitalShadow     # módulos heredados 04/05
       - ./frontend:/frontend:ro                    # portal (módulo 06)
-      - trust-client:/trust:ro
-      - identity-app:/identity:ro
-      - backend-socket:/backend
-      - ./infrastructure/security/app_health.py:/health.py:ro
-    networks: [database,identity,anchor-api,witness-api,control]
+      - certificados:/certs:ro
     depends_on:
+      init: {condition: service_completed_successfully}
       postgres: {condition: service_healthy}
-      db-migrate: {condition: service_completed_successfully}
-      trust-init: {condition: service_completed_successfully}
+      keycloak: {condition: service_started}
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "python", "/health.py"]
+      test: ["CMD", "python", "-c", "import ssl,urllib.request; urllib.request.urlopen('https://localhost:8443/api/health', context=ssl.create_default_context(cafile='/certs/ca.crt'))"]
       interval: 20s
       timeout: 5s
-      start_period: 30s
+      start_period: 40s
       retries: 3
 
-  worker:
-    image: legaltechgov/pilot:week9
-    container_name: ltg-worker
-    command: ["python", "-m", "pilot.worker"]
+  # ── Zero Trust: proveedor de identidad ───────────────────────────────────
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    container_name: ltg-keycloak
+    command: ["start-dev", "--import-realm", "--http-enabled=false"]
     environment:
-      <<: *app-env
-      DATABASE_URL: postgresql+psycopg://ltg_worker@postgres:5432/legaltechgov
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-ltg-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?definir en .env}
+      KC_HOSTNAME: https://localhost:8444
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "false"
+      KC_HTTPS_PORT: "8443"
+      KC_HTTPS_CERTIFICATE_FILE: /certs/keycloak/server.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /certs/keycloak/server.key
+      KC_HEALTH_ENABLED: "true"
+      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx512m"
+    ports:
+      - "127.0.0.1:8444:8443"
     volumes:
-      - ./storage/data:/data:ro
-      - ./storage/workflow:/workflow:ro
-      - trust-client:/trust:ro
-      - identity-worker:/identity:ro
-    networks: [database,anchor-api,witness-api,control]
+      - keycloak-datos:/opt/keycloak/data
+      - keycloak-realm:/opt/keycloak/data/import:ro
+      - certificados:/certs:ro
     depends_on:
-      app: {condition: service_started}
-      besu: {condition: service_started}
+      init: {condition: service_completed_successfully}
     restart: unless-stopped
-    read_only: true
-    tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
-    healthcheck:
-      disable: true
 
+  # ── Datos ────────────────────────────────────────────────────────────────
   postgres:
     image: postgres:17-alpine
-    entrypoint: ["sh", "/config/start.sh"]
     container_name: ltg-postgres
     environment:
       POSTGRES_DB: legaltechgov
-      POSTGRES_USER: ltg_app
+      POSTGRES_USER: legaltech
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definir en .env}
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./infrastructure/security/postgres:/config:ro
-      - identity-postgres:/identity:ro
-    networks: [database]
-    depends_on:
-      security-init: {condition: service_completed_successfully}
+      - db-datos:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ltg_app -d legaltechgov"]
+      test: ["CMD-SHELL", "pg_isready -U legaltech -d legaltechgov"]
       interval: 5s
       timeout: 3s
       retries: 20
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
 
-  keycloak:
-    profiles: [legacy-identity]
-    image: quay.io/keycloak/keycloak:26.4
-    container_name: ltg-keycloak
-    command: ["start-dev", "--import-realm", "--http-port=8080"]
-    environment:
-      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-ltg-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?definir en .env}
-      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8180}
-      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
-      KC_HEALTH_ENABLED: "true"
-      LTG_PORTAL_CLIENT_SECRET: ${LTG_PORTAL_CLIENT_SECRET:?definir en .env}
-      LTG_TESTS_CLIENT_SECRET: ${LTG_TESTS_CLIENT_SECRET:?definir en .env}
-      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx768m"
-    ports:
-      - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"
+  # ── Blockchain: Hyperledger Fabric según S7 ──────────────────────────────
+  # Identidades de la red (MSP) y bloque génesis del canal «legaltech».
+  fabric-init:
+    image: hyperledger/fabric-tools:2.5.12
+    entrypoint: ["bash", "/config/init.sh"]
     volumes:
-      - kcdata:/opt/keycloak/data
-      - ./infrastructure/keycloak:/opt/keycloak/data/import:ro
-    restart: unless-stopped
-    security_opt: ["no-new-privileges:true"]
-
-  keycloak-a: &keycloak-secure
-    image: quay.io/keycloak/keycloak:26.4
-    command: ["start", "--import-realm"]
-    environment: &keycloak-env
-      KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak?sslmode=verify-full&sslrootcert=/identity/ca.crt&sslcert=/identity/service.crt&sslkey=/identity/service.pk8
-      KC_DB_USERNAME: keycloak
-      KC_HOSTNAME: https://localhost:${KEYCLOAK_HTTPS_PORT:-8444}
-      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
-      KC_PROXY_HEADERS: xforwarded
-      KC_HTTP_ENABLED: "false"
-      KC_HTTPS_CERTIFICATE_FILE: /identity/service.crt
-      KC_HTTPS_CERTIFICATE_KEY_FILE: /identity/service.key
-      KC_HTTPS_PROTOCOLS: TLSv1.3
-      KC_HTTPS_CLIENT_AUTH: required
-      KC_TRUSTSTORE_PATHS: /identity/ca.crt
-      KC_HTTPS_CERTIFICATES_RELOAD_PERIOD: 1m
-      KC_CACHE: ispn
-      KC_CACHE_STACK: jdbc-ping
-      KC_HEALTH_ENABLED: "true"
-      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-ltg-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?definir en .env}
-      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx512m"
-    volumes:
-      - identity-keycloak-a:/identity:ro
-      - keycloak-realm:/opt/keycloak/data/import:ro
-    networks: [identity,database]
-    depends_on:
-      realm-prepare: {condition: service_completed_successfully}
-      db-migrate: {condition: service_completed_successfully}
-    restart: unless-stopped
-    security_opt: ["no-new-privileges:true"]
-    healthcheck:
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8443"]
-      interval: 5s
-      timeout: 3s
-      start_period: 60s
-      retries: 20
-  keycloak-b:
-    <<: *keycloak-secure
-    command: ["start"]
-    volumes:
-      - identity-keycloak-b:/identity:ro
-    depends_on:
-      keycloak-a: {condition: service_healthy}
-
-  db-migrate:
-    image: legaltechgov/pilot:week9
-    command: ["python", "-m", "pilot.security.bootstrap"]
-    environment:
-      <<: *app-env
-      DATABASE_URL: postgresql+psycopg://ltg_migrator@postgres:5432/legaltechgov
-      DATABASE_BOOTSTRAP: "1"
-    volumes:
-      - identity-migrator:/identity:ro
-    networks: [database]
-    depends_on:
-      postgres: {condition: service_healthy}
+      - ./infrastructure/fabric:/config:ro
+      - fabric-red:/network
+      - fabric-peer0-identidad:/peer0
+      - fabric-peer1-identidad:/peer1
+      - fabric-orderer-identidad:/orderer
+      - fabric-gateway-identidad:/gateway
     restart: "no"
 
-  security-tests:
-    profiles: [validation]
-    image: legaltechgov/pilot:week9
+  # Ordena las transacciones (consenso Raft).
+  fabric-orderer:
+    image: hyperledger/fabric-orderer:2.5.12
     environment:
-      <<: *app-env
-      DATABASE_URL: postgresql+psycopg://ltg_migrator@postgres:5432/legaltechgov
-      DATABASE_TLS_CERT: /db-identity/service.crt
-      DATABASE_TLS_KEY: /db-identity/service.key
+      ORDERER_GENERAL_LISTENADDRESS: 0.0.0.0
+      ORDERER_GENERAL_LISTENPORT: 7050
+      ORDERER_GENERAL_LOCALMSPID: OrdererMSP
+      ORDERER_GENERAL_LOCALMSPDIR: /identity/msp
+      ORDERER_GENERAL_BOOTSTRAPMETHOD: none
+      ORDERER_CHANNELPARTICIPATION_ENABLED: "true"
+      ORDERER_GENERAL_TLS_ENABLED: "true"
+      ORDERER_GENERAL_TLS_PRIVATEKEY: /identity/tls/server.key
+      ORDERER_GENERAL_TLS_CERTIFICATE: /identity/tls/server.crt
+      ORDERER_GENERAL_TLS_ROOTCAS: "[/identity/tls/ca.crt]"
+      ORDERER_GENERAL_TLS_CLIENTAUTHREQUIRED: "true"
+      ORDERER_GENERAL_TLS_CLIENTROOTCAS: "[/identity/tls/ca.crt,/identity/tls/cj-ca.crt]"
+      ORDERER_ADMIN_LISTENADDRESS: 0.0.0.0:7053
+      ORDERER_ADMIN_TLS_ENABLED: "true"
+      ORDERER_ADMIN_TLS_CERTIFICATE: /identity/tls/server.crt
+      ORDERER_ADMIN_TLS_PRIVATEKEY: /identity/tls/server.key
+      ORDERER_ADMIN_TLS_CLIENTROOTCAS: "[/identity/tls/ca.crt]"
     volumes:
-      - ./backend:/app:ro
-      - ./storage/data:/data:ro
-      - ./storage/workflow:/workflow:ro
-      - identity-app:/identity:ro
-      - identity-migrator:/db-identity:ro
-      - identity-probe:/probe:ro
-      - trust-client:/trust:ro
-    networks: [database,identity,anchor-api,witness-api,control,front]
-
-  besu:
-    image: hyperledger/besu:25.10.0
-    container_name: ltg-besu
-    entrypoint: ["bash", "/config/entrypoint.sh"]
-    environment:
-      BESU_OPTS: "-Xmx768m"
-    volumes:
-      - ./infrastructure/besu:/config:ro
-      - besudata:/var/lib/ltg-besu
+      - fabric-orderer-identidad:/identity:ro
+      - fabric-orderer-datos:/var/hyperledger/production/orderer
+    depends_on:
+      fabric-init: {condition: service_completed_successfully}
     restart: unless-stopped
+
+  # Dos pares: cada uno guarda una copia completa del ledger.
+  fabric-peer0: &peer
+    image: hyperledger/fabric-peer:2.5.12
+    environment: &peer-env
+      CORE_PEER_ID: peer0.cj.legaltech.local
+      CORE_PEER_ADDRESS: peer0.cj.legaltech.local:7051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7051
+      CORE_PEER_LOCALMSPID: CJMSP
+      CORE_PEER_MSPCONFIGPATH: /identity/msp
+      CORE_PEER_TLS_ENABLED: "true"
+      CORE_PEER_TLS_CERT_FILE: /identity/tls/server.crt
+      CORE_PEER_TLS_KEY_FILE: /identity/tls/server.key
+      CORE_PEER_TLS_ROOTCERT_FILE: /identity/tls/ca.crt
+      CORE_PEER_TLS_CLIENTAUTHREQUIRED: "true"
+      CORE_PEER_TLS_CLIENTROOTCAS_FILES: /identity/tls/ca.crt
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.cj.legaltech.local:7051
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer1.cj.legaltech.local:7051
+      CORE_PEER_GOSSIP_USELEADERELECTION: "false"
+      CORE_PEER_GOSSIP_ORGLEADER: "true"
+      CORE_CHAINCODE_EXTERNALBUILDERS: '[{"name":"ccaas_builder","path":"/opt/hyperledger/ccaas_builder","propagateEnvironment":["CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG"]}]'
+      FABRIC_LOGGING_SPEC: warning
+    volumes:
+      - fabric-peer0-identidad:/identity:ro
+      - fabric-peer0-datos:/var/hyperledger/production
+    networks:
+      default: {aliases: [peer0.cj.legaltech.local]}
+    depends_on:
+      fabric-init: {condition: service_completed_successfully}
+    restart: unless-stopped
+  fabric-peer1:
+    <<: *peer
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer1.cj.legaltech.local
+      CORE_PEER_ADDRESS: peer1.cj.legaltech.local:7051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer1.cj.legaltech.local:7051
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.cj.legaltech.local:7051
+    volumes:
+      - fabric-peer1-identidad:/identity:ro
+      - fabric-peer1-datos:/var/hyperledger/production
+    networks:
+      default: {aliases: [peer1.cj.legaltech.local]}
+
+  # Contrato inteligente «auditanchor»: registrarRaiz y consultarRaiz.
+  fabric-chaincode:
+    build: ./infrastructure/fabric/chaincode
+    image: legaltechgov/anchor-chaincode:2.1
+    command: ["sh", "-c", "while [ ! -s /network/package-id ]; do sleep 1; done; exec node anchor.js"]
+    volumes:
+      - fabric-paquete:/network:ro
+      - certificados:/certs:ro
+    depends_on:
+      init: {condition: service_completed_successfully}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+
+  # Crea el canal, une los pares e instala el contrato (una vez).
+  fabric-setup:
+    image: hyperledger/fabric-tools:2.5.12
+    entrypoint: ["bash", "/config/setup.sh"]
+    volumes:
+      - ./infrastructure/fabric:/config:ro
+      - fabric-red:/network
+      - fabric-paquete:/package
+      - certificados:/certs:ro
+    depends_on:
+      fabric-peer0: {condition: service_started}
+      fabric-peer1: {condition: service_started}
+      fabric-orderer: {condition: service_started}
+      init: {condition: service_completed_successfully}
+    restart: "no"
+
+  # Puente HTTPS con el cliente oficial Fabric Gateway para Java.
+  fabric-gateway:
+    build: ./infrastructure/fabric/gateway
+    image: legaltechgov/fabric-gateway:2.1
+    volumes:
+      - fabric-gateway-identidad:/identity:ro
+      - certificados:/certs:ro
+    depends_on:
+      fabric-setup: {condition: service_completed_successfully}
+      fabric-chaincode: {condition: service_started}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
 
 volumes:
-  pgdata:
-  kcdata:
-  besudata:
+  ca-privada:
+  certificados:
+  keycloak-realm:
+  keycloak-datos:
+  db-datos:
+  fabric-red:
+  fabric-paquete:
+  fabric-orderer-identidad:
+  fabric-gateway-identidad:
+  fabric-peer0-identidad:
+  fabric-peer1-identidad:
+  fabric-orderer-datos:
+  fabric-peer0-datos:
+  fabric-peer1-datos:
 
 networks:
   default:
-    name: ltg-net
+    name: ltg-red

@@ -21,20 +21,11 @@ import logging
 
 log = logging.getLogger("maltg")
 
-from integration import (
-    build_integrity_ledger,
-    build_open_data_dataset,
-    build_xai_envelope,
-    file_sha256,
-    open_data_csv,
-    sha256_hex,
-)
+from integration import build_xai_envelope, file_sha256, sha256_hex
 from pilot import api as pilot_api
-from pilot.config import get_settings as pilot_settings
-from pilot.expediente.source import sanitize_case, ordered_activities
+from pilot.causas import sanitize_case, ordered_activities
 from pilot.workflow.mapping import match_activity
-from pilot.security.authz import principal_of
-from pilot.security.gateway import legacy_case_allowed
+from pilot.zerotrust.puerta import causa_de_archivo, denegar_causa, principal_of
 from pilot.workflow import ports as workflow_ports
 
 app = FastAPI(
@@ -85,11 +76,9 @@ DT_PATH        = DS_DIR / "DS_Synthetic.json"      # gemelo sintético — el qu
 # (ver docker-compose.yml -> ./storage/workflow:/workflow).
 WF_DIR         = Path("/workflow")                 # JSON BPMN de procedimientos COGEP
 
-# Integración transversal del Plan TIC. El control de acceso Zero Trust lo aplica
-# el gateway del piloto (pilot.security.gateway): denegación por defecto, OIDC
-# Keycloak, autorización por rol y por causa, auditoría encadenada.
-OPEN_DATA_PSEUDONYM_KEY = pilot_settings().open_data_pseudonym_key
-MAX_UPLOAD_BYTES = pilot_settings().max_upload_bytes
+# El control de acceso Zero Trust lo aplica la puerta del piloto (pilot/zerotrust/puerta.py):
+# identidad Keycloak en cada petición, 2 roles, causa asignada y bitácora encadenada.
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
 def _read_case(path):
@@ -99,13 +88,10 @@ def _read_case(path):
 
 def _ensure_case_access(request, file_name):
     """Autorización por causa para endpoints heredados que reciben la causa en el cuerpo."""
-    principal = principal_of(request)
-    if pilot_settings().zero_trust_mode != "enforce":
-        return None
-    allowed, _ = legacy_case_allowed(principal, file_name or "")
-    if not allowed:
-        return JSONResponse(status_code=403, content={"error": "case_not_assigned",
-                            "correlation_id": getattr(request.state, "correlation_id", "")})
+    allowed, ref = causa_de_archivo(principal_of(request), file_name or "")
+    if not allowed or not file_name:
+        denegar_causa(request, ref)
+        return JSONResponse(status_code=403, content={"error": "causa_no_asignada"})
     return None
 
 
@@ -1036,15 +1022,13 @@ def _causa_label(d, fallback):
 def get_expedientes(request: Request):
     """Lista solo las causas asignadas al usuario autenticado (autorización por causa)."""
     files = []
-    allowed = None
-    if pilot_settings().zero_trust_mode == "enforce":
-        from pilot.db import read_only
-        from pilot.expediente.source import CaseRepository
-        with read_only() as conn:
-            allowed = {e.source_file for e in CaseRepository().list_assigned(conn, principal_of(request).subject)}
+    from pilot.db import read_only
+    from pilot.causas import CaseRepository
+    with read_only() as conn:
+        allowed = {c.archivo for c in CaseRepository().list_assigned(conn, principal_of(request).usuario)}
     if EXP_DIR.exists():
         for p in sorted(EXP_DIR.glob("*.json")):
-            if allowed is not None and p.name not in allowed:
+            if p.name not in allowed:
                 continue
             try:
                 d = _read_case(p)
@@ -1106,33 +1090,22 @@ def get_workflow(file: str = "", row: int = 0):
 
 @app.get("/api/health",      summary="Health check",              tags=["System"])
 def health():
-    return {"status": "ok", "version": "3.2.0", "integration": "module06-plan-tic-pilot",
-            "zero_trust_mode": pilot_settings().zero_trust_mode}
+    return {"status": "ok", "version": "3.2.0", "integration": "module06-plan-tic-pilot"}
 
 
 @app.get("/api/integration/status", summary="Estado de integración del Plan TIC", tags=["Plan TIC Integration"])
 def get_integration_status():
     """Compatibilidad: delega en el estado real de la plataforma del piloto."""
-    return pilot_api.platform_status()
+    return pilot_api.estado()
 
 
 @app.get("/api/security/context", summary="Contexto Zero Trust de la solicitud", tags=["Zero Trust"])
 def get_security_context(request: Request):
     return {
-        "zero_trust": {
-            "mode": pilot_settings().zero_trust_mode,
-            "identity_provider": "Keycloak OIDC (RS256/JWKS)",
-            "target_adapter": "Keycloak OIDC/JWKS — mTLS entre servicios pendiente",
-        },
+        "zero_trust": {"identity_provider": "Keycloak OIDC (RS256/JWKS)",
+                       "principles": ["verificar siempre", "mínimo privilegio", "registrar cada acceso"]},
         "identity": principal_of(request).public_dict(),
-        "correlation_id": getattr(request.state, "correlation_id", ""),
     }
-
-
-@app.post("/api/security/demo-token", summary="Retirado: usar el inicio de sesión con Keycloak", tags=["Zero Trust"])
-def post_security_demo_token():
-    """Los tokens HS256 locales se retiraron: permitían autoemitir cualquier rol."""
-    return JSONResponse(status_code=410, content={"error": "demo_tokens_removed", "login": "/auth/login"})
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1534,104 +1507,6 @@ async def post_cogep_analisis(request: Request, file: UploadFile = FFile(...), a
         return JSONResponse(status_code=413, content={"error": "archivo_demasiado_grande"})
     return await run_in_threadpool(_analyze_uploaded_evidence, raw, file.filename or "document.txt", acto, expediente)
 
-
-# ─── BLOCKCHAIN: evidencia local + contrato de anclaje inmutable ─────────────
-def _sha(s): return hashlib.sha256(s.encode("utf-8")).hexdigest()
-
-@app.get("/api/ledger", summary="Hash-chain (DLT demo) de las actuaciones de una causa", tags=["Tecnologías"])
-def get_ledger(file: str = ""):
-    """
-    Materialización del adaptador blockchain del piloto: cada actuación se
-    canonicaliza, se encadena con SHA-256 y aporta una hoja a la raíz Merkle.
-    La raíz aún debe enviarse a Registro Inmutable para su anclaje externo.
-    """
-    name = Path(file).name
-    cand = (EXP_DIR / name).resolve()
-    if not name or cand.parent != EXP_DIR.resolve() or not cand.exists():
-        return {"error": f"invalid or unknown case file: {file}"}
-    data = _read_case(cand)
-    acts = sorted(data.get("actividades") or [], key=lambda a: str(a.get("FechaProvidencia") or ""))
-    ledger = build_integrity_ledger(acts)
-    ledger["juicio"] = data.get("juicio")
-    ledger["case_reference_hash"] = sha256_hex(data.get("juicio") or name)
-    return ledger
-
-
-@app.get("/api/ledger/verify", summary="Verificación de cadena y raíz Merkle", tags=["Tecnologías"])
-def verify_ledger(file: str = ""):
-    ledger = get_ledger(file)
-    if "error" in ledger:
-        return ledger
-    return {
-        "valid": ledger.get("valido"),
-        "verification": ledger.get("verification"),
-        "chain_root": ledger.get("root"),
-        "merkle_root": ledger.get("merkle_root"),
-        "anchor_status": ledger.get("anchor_status"),
-        "checked_blocks": ledger.get("longitud"),
-        "disclaimer": ledger.get("disclaimer"),
-    }
-
-
-# ─── OPEN DATA: vista pseudonimizada JSON-LD / CSV + DCAT ────────────────────
-@app.get("/api/opendata", summary="Vista Open Data pseudonimizada (compatibilidad)", tags=["Tecnologías"])
-def get_opendata(file: str = "", format: str = "jsonld"):
-    name = Path(file).name
-    cand = (EXP_DIR / name).resolve()
-    if not name or cand.parent != EXP_DIR.resolve() or not cand.exists():
-        return {"error": f"invalid or unknown case file: {file}"}
-    data = _read_case(cand)
-    dataset = build_open_data_dataset(data, OPEN_DATA_PSEUDONYM_KEY)
-    if format.lower() == "csv":
-        return PlainTextResponse(
-            open_data_csv(dataset),
-            media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": "attachment; filename=expediente-pseudonimizado.csv"},
-        )
-    return dataset
-
-
-@app.get(
-    "/api/integration/evaluation",
-    summary="Evaluación integrada XAI + integridad + Open Data + Zero Trust",
-    tags=["Plan TIC Integration"],
-)
-def get_integrated_evaluation(request: Request, file: str = ""):
-    """Fachada del producto piloto construido sobre el módulo 06."""
-    judgement = get_cogep_juicio(file)
-    if "error" in judgement:
-        return judgement
-    ledger = get_ledger(file)
-    dataset = get_opendata(file)
-    context = principal_of(request)
-    return {
-        "evaluation_id": str(uuid4()),
-        "process": {"code": "141", "name": "Sumario COGEP"},
-        "case_reference_hash": ledger.get("case_reference_hash"),
-        "xai": judgement.get("xai"),
-        "workflow_result": {
-            "procedimiento": judgement.get("procedimiento"),
-            "salud": judgement.get("salud"),
-            "resumen": judgement.get("resumen"),
-            "resultados": judgement.get("resultados"),
-        },
-        "integrity": {
-            "chain_root": ledger.get("root"),
-            "merkle_root": ledger.get("merkle_root"),
-            "valid": ledger.get("valido"),
-            "anchor_status": ledger.get("anchor_status"),
-        },
-        "open_data": {
-            "dataset_id": dataset.get("@id") if isinstance(dataset, dict) else None,
-            "privacy": dataset.get("privacy") if isinstance(dataset, dict) else None,
-        },
-        "zero_trust": {
-            "mode": pilot_settings().zero_trust_mode,
-            "identity": context.public_dict(),
-            "correlation_id": getattr(request.state, "correlation_id", ""),
-        },
-        "human_review_required": bool((judgement.get("xai") or {}).get("human_review_required")),
-    }
 
 # ═══════════════════════════════════════════════════════════════════
 #  CHAT COGEP — preguntas en lenguaje natural sobre una causa
@@ -3800,7 +3675,7 @@ def post_harness_ejecutar(request: Request, file: str = "", modo: str = "validac
                           corte: str = "", fecha: str = "", ocr: int = 0, ruta: str = ""):
     if not _harness_file(file) or not opcion:
         return JSONResponse(status_code=400, content={"error": "indique la causa (file) y la opción (opcion)"})
-    actor = getattr(principal_of(request), "subject", "") or "harness"
+    actor = principal_of(request).usuario or "harness"
     return _harness_call(_harness.run, _harness_file(file), modo, opcion, corte or None, fecha or None,
                          ocr=bool(ocr), actor=actor, ruta=ruta[:4000] or None)
 

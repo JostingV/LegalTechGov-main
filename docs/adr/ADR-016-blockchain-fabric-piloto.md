@@ -1,4 +1,5 @@
 # ADR-016 Blockchain del piloto con Hyperledger Fabric
+- **Estado actual (2026-12-20):** reemplazada por [ADR-019](ADR-019-arquitectura-simple-del-piloto.md). Se conserva como registro histórico; describe una arquitectura que ya no se despliega.
 
 - **Estado:** implementado en el laboratorio.
 - **Fecha:** 2026-11-24.
@@ -24,4 +25,4 @@ La topología y el cliente blockchain del piloto se ajustan a S7. Aumentan los s
 
 La aplicación y el trabajador siguen compartiendo base y transacciones. La publicación al testigo es asíncrona. Las pruebas locales acreditan funcionamiento, integridad y recuperación; el despliegue del testigo por otra entidad, sus credenciales y los plazos institucionales de retención permanecen como condiciones de aceptación externa.
 
-La evidencia, los comandos y la matriz detallada están en [BLOCKCHAIN_IMPLEMENTACION.md](../BLOCKCHAIN_IMPLEMENTACION.md).
+La evidencia, los comandos y la matriz detallada están en [BLOCKCHAIN_IMPLEMENTACION.md](../historico/BLOCKCHAIN_IMPLEMENTACION.md).

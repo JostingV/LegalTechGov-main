@@ -47,7 +47,7 @@ bajo `storage/data/`, montados como volumen dentro del contenedor.
 
 ```
 appLegaltechTesis/
-├── docker-compose.yml          # Orquesta el servicio "maltg" (puerto local 8082)
+├── docker-compose.yml          # Piloto completo: app, Keycloak, PostgreSQL y Fabric (https://localhost:8443)
 ├── backend/
 │   ├── main.py                 # API FastAPI (~3500 líneas, 70+ endpoints)
 │   ├── integration.py          # XAI, SHA-256/Merkle, Zero Trust y Open Data
@@ -130,52 +130,38 @@ appLegaltechTesis/
 Requiere Docker y Docker Compose.
 
 ```bash
-docker compose up --build
-```
-
-- Inicio (landing, carrusel de módulos): `http://127.0.0.1:8082/`
-- Módulo 06 integrado: `http://127.0.0.1:8082/pages/workflow.html`
-- API (Swagger/OpenAPI): `http://127.0.0.1:8082/docs`
-- Health check: `http://127.0.0.1:8082/api/health`
-
-El backend corre con `uvicorn --reload`, y tanto `backend/main.py` como todo
-`frontend/` y `storage/data/` están montados como volúmenes: los cambios se
-reflejan sin reconstruir la imagen (ontología y gemelos digitales se
-recargan en ~5s).
-
-## Integración del Plan TIC en el módulo 06
-
-La arquitectura ejecutable es un monolito modular con puertos y adaptadores.
-El módulo 06 integra WorkFlows, XAI, integridad blockchain, Zero Trust y Open
-Data sin escribir en SATJE ni automatizar decisiones judiciales.
-
-```bash
-copy .env.example .env
+copy .env.example .env      # y reemplace los valores
 docker compose up -d --build
 ```
 
-El modo Zero Trust predeterminado es `audit`: permite las peticiones locales y
-registra si habrían sido denegadas. Para validar denegación por defecto:
+- Portal y módulo 06: `https://localhost:8443/pages/workflow.html`
+- Administración (bitácora, blockchain, Open Data): `https://localhost:8443/pages/administracion.html`
+- API (Swagger/OpenAPI): `https://localhost:8443/docs`
+- Keycloak: `https://localhost:8444`
 
-```env
-ZERO_TRUST_MODE=enforce
-ZERO_TRUST_SECRET=un-secreto-aleatorio-de-al-menos-32-caracteres
-ZERO_TRUST_DEMO_TOKENS=0
-```
+En el primer arranque se genera una CA local y se exporta a
+`storage/security/ca.crt`; el navegador debe confiar en ella. Las contraseñas
+de los usuarios de prueba (`juez.demo`, `juez2.demo`, `admin.demo`) quedan en
+`storage/security/demo-users.json`, fuera de Git.
 
-Endpoints de integración:
+## Integración del Plan TIC en el módulo 06
 
-- `GET /api/integration/status`: capacidades realmente disponibles.
-- `GET /api/integration/evaluation?file=...`: resultado unificado.
-- `GET /api/security/context`: identidad, scopes y correlación.
-- `GET /api/ledger/verify?file=...`: cadena SHA-256 y raíz Merkle.
-- `GET /api/v1/opendata?file=...`: dataset pseudonimizado.
+El piloto integra los cuatro pilares sobre una base pequeña y explicable:
 
-Documentación principal del proyecto:
+- **Zero Trust:** Keycloak, dos roles (juez y administrador), verificación del
+  token en cada petición, denegación por defecto y bitácora encadenada.
+- **Blockchain:** Hyperledger Fabric (1 canal, 2 pares, orderer Raft). Solo la
+  raíz Merkle de cada lote va a la cadena.
+- **Workflow:** seis agentes deterministas proponen y el juez confirma, corrige
+  o rechaza.
+- **Open Data:** agregados anónimos de evaluaciones revisadas, catálogo DCAT y
+  verificación contra Fabric.
 
-- [Guía integral de implementación de la arquitectura distribuida](docs/architecture/GUIA_IMPLEMENTACION_ARQUITECTURA_DISTRIBUIDA_PLAN_TIC.md): arquitectura objetivo, contratos, migración por fases, seguridad, pruebas, despliegue y criterios de aceptación.
-- [Contexto integral del proyecto para otra IA](docs/CONTEXTO_PROYECTO_PARA_IA.md): propósito de la tesis, fuentes rectoras, estado real del código, decisiones vigentes, restricciones y orden de trabajo.
-- [Arquitectura del producto piloto](docs/architecture/ARQ-PRODUCTO-PILOTO-PLAN-TIC.md): diseño de integración aplicado a la línea base ejecutable actual.
+Documentación:
+
+- [Arquitectura del piloto](docs/ARQUITECTURA_PILOTO.md): diagrama, roles, los cuatro pilares, base de datos y guion de demostración.
+- [ADR-019](docs/adr/ADR-019-arquitectura-simple-del-piloto.md): decisión de arquitectura y lo que se retiró.
+- [Documentos históricos](docs/historico/): la arquitectura anterior (ADR 015–018).
 
 ## Navegación y temas
 
@@ -331,8 +317,8 @@ fsutil hardlink list "C:\pat_mic\pat_GDrive\LegalTechGov\frontend\pages\maltg.ht
 
 ## USO:
 
-Inicio / dashboard: http://127.0.0.1:8082/
-Módulo 06: http://127.0.0.1:8082/pages/workflow.html
-API docs (Swagger): http://127.0.0.1:8082/docs
-Health check: http://127.0.0.1:8082/api/health
+Inicio / dashboard: https://localhost:8443/
+Módulo 06: https://localhost:8443/pages/workflow.html
+API docs (Swagger): https://localhost:8443/docs
+Health check: https://localhost:8443/api/health
 

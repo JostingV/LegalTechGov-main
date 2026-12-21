@@ -18,7 +18,7 @@ for n in 0 1; do
 done
 if [ ! -f /network/anchor.tar.gz ]; then
   mkdir -p /network/package
-  cp /chaincode-tls/connection.json /network/package/connection.json
+  cp /certs/chaincode/connection.json /network/package/connection.json
   printf '%s' '{"type":"ccaas","label":"auditanchor_2"}' > /network/package/metadata.json
   tar -C /network/package -czf /network/package/code.tar.gz connection.json
   tar -C /network/package -czf /network/anchor.tar.gz metadata.json code.tar.gz

@@ -99,10 +99,11 @@ def unavailable_document(path: Path, status: str) -> dict:
                                        "detail": f"Documento no analizado: {status}. Requiere revisión."}]}
 
 
-def extract_document(path: Path, *, acts: list[dict], index: LegalIndex | None, case_number: str, selected_act: dict | None = None) -> dict[str, Any]:
+def extract_document(path: Path, *, acts: list[dict], index: LegalIndex | None, case_number: str, selected_act: dict | None = None,
+                     cache_dir: Path | None = None) -> dict[str, Any]:
     if path.stat().st_size > MAX_FILE_BYTES:
         return unavailable_document(path, "SKIPPED_TOO_LARGE")
-    pages, digest, reading = evidence_pages(path)
+    pages, digest, reading = evidence_pages(path, cache_dir)
     truncated = reading["truncated"]
     total_chars = sum(len(p.strip()) for p in pages)
     ocr_pages = [i + 1 for i, source in enumerate(reading["page_sources"]) if source == "ocr"]

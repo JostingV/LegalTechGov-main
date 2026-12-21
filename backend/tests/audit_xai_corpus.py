@@ -9,10 +9,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import main
-from pilot.expediente.source import read_case_file
+from pilot.causas import read_case_file
 from pilot.workflow.agents import EvaluationContext
 from pilot.workflow.orchestrator import run_pipeline
-from pilot.workflow.service import _result_hash
+from pilot.xai.integrity import evaluation_content_hash
+
+
+def _result_hash(ctx):
+    return evaluation_content_hash({"case_ref": ctx.case_ref, "process_code": ctx.process_code, "knowledge_hash": ctx.knowledge_hash,
+                                    "input_hash": ctx.input_hash, "case_source_root": ctx.case_source_root,
+                                    "rule_results": ctx.rule_results, "mapping": ctx.mapping, "xai": ctx.xai})
 from pilot.xai.explain import summarize
 
 

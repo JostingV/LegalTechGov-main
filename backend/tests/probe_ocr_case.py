@@ -12,7 +12,7 @@ for key, value in {"DATABASE_URL": "sqlite://", "OIDC_ISSUER": "http://test/real
     os.environ.setdefault(key, value)
 
 import main  # configura los puertos sin abrir conexiones
-from pilot.expediente.source import read_case_file
+from pilot.causas import read_case_file
 from pilot.workflow.agents import EvaluationContext
 from pilot.workflow.orchestrator import run_pipeline
 

@@ -1,4 +1,5 @@
 # ADR-018 — Workflows recuperables y publicación Open Data del piloto
+- **Estado actual (2026-12-20):** reemplazada por [ADR-019](ADR-019-arquitectura-simple-del-piloto.md). Se conserva como registro histórico; describe una arquitectura que ya no se despliega.
 
 - Fecha: 2026-11-25.
 - Estado: implementado para el piloto local; las adaptaciones se documentan para revisión académica.
@@ -34,6 +35,6 @@ Un catálogo vacío es correcto mientras no exista un conjunto suficiente de eva
 
 ## Verificación
 
-El contrato verificable del alcance local y los resultados están en [WORKFLOWS_OPENDATA_IMPLEMENTACION.md](../WORKFLOWS_OPENDATA_IMPLEMENTACION.md) y [WORKFLOWS_OPENDATA_VALIDACION.json](../evidencias/WORKFLOWS_OPENDATA_VALIDACION.json). Los contadores de pruebas no equivalen al porcentaje de cumplimiento de la tesis.
+El contrato verificable del alcance local y los resultados están en [WORKFLOWS_OPENDATA_IMPLEMENTACION.md](../historico/WORKFLOWS_OPENDATA_IMPLEMENTACION.md) y [WORKFLOWS_OPENDATA_VALIDACION.json](../historico/evidencias/WORKFLOWS_OPENDATA_VALIDACION.json). Los contadores de pruebas no equivalen al porcentaje de cumplimiento de la tesis.
 
 Referencias técnicas: [DCAT 3 del W3C](https://www.w3.org/TR/vocab-dcat-3/) y [bloqueos explícitos de PostgreSQL](https://www.postgresql.org/docs/17/explicit-locking.html).

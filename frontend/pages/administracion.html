@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Administración · LegalTechGov</title>
+  <link rel="stylesheet" href="../assets/css/administracion.css?v=20261221b">
+  <script defer src="../assets/js/administracion.js?v=20261221b"></script>
+</head>
+<body>
+<header><a href="workflow.html">← Flujo procesal</a><span>LEGALTECHGOV · PILOTO LOCAL</span></header>
+<main>
+  <div class="intro"><p class="eyebrow">ADMINISTRACIÓN</p>
+    <h1>Zero Trust, Blockchain y Open Data</h1>
+    <p>El administrador asigna causas, audita cada acceso, verifica la blockchain y publica datos abiertos. No abre expedientes: eso le corresponde al juez asignado.</p>
+    <div id="identity"></div>
+  </div>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <nav aria-label="Secciones" id="admin-nav" hidden>
+    <a href="#estado">Estado</a><a href="#asignaciones">Asignaciones</a><a href="#bitacora">Bitácora</a>
+    <a href="#blockchain">Blockchain</a><a href="#opendata">Datos abiertos</a>
+  </nav>
+
+  <section id="estado" hidden>
+    <div class="heading"><div><p class="eyebrow">LOS CUATRO PILARES</p><h2>Estado del piloto</h2></div>
+      <button id="refresh-estado" class="secondary" type="button">Actualizar</button></div>
+    <div id="estado-items" class="pillars"></div>
+  </section>
+
+  <section id="asignaciones" hidden>
+    <div class="heading"><div><p class="eyebrow">ZERO TRUST · MÍNIMO PRIVILEGIO</p><h2>Asignaciones de causas</h2></div></div>
+    <p>Un juez solo puede abrir las causas que tiene asignadas. Cada cambio queda registrado en la blockchain.</p>
+    <form id="assign-form" class="form-grid">
+      <label>Juez (usuario)<input id="assign-user" list="known-users" required maxlength="120" placeholder="juez.demo"></label>
+      <label>Número de causa<input id="assign-number" required maxlength="32" placeholder="01333202200577"></label>
+      <div class="actions"><button type="submit">Asignar</button></div>
+      <datalist id="known-users"></datalist>
+    </form>
+    <div id="assign-items"></div>
+  </section>
+
+  <section id="bitacora" hidden>
+    <div class="heading"><div><p class="eyebrow">ZERO TRUST · REGISTRAR TODO</p><h2>Bitácora de accesos</h2></div>
+      <div class="row-actions"><button id="verify-log" type="button">Verificar cadena</button>
+        <button id="refresh-log" class="secondary" type="button">Actualizar</button></div></div>
+    <p>Cada petición, permitida o denegada, queda registrada. Cada entrada guarda el hash de la anterior y el último hash se ancla en la blockchain.</p>
+    <div class="filters">
+      <label>Usuario<input id="log-user" maxlength="120"></label>
+      <label>Decisión<select id="log-decision"><option value="">Todas</option><option>PERMITIDO</option><option>DENEGADO</option></select></label>
+    </div>
+    <div id="log-verify"></div>
+    <div id="log-items"></div>
+  </section>
+
+  <section id="blockchain" hidden>
+    <div class="heading"><div><p class="eyebrow">BLOCKCHAIN · HYPERLEDGER FABRIC</p><h2>Lotes anclados</h2></div>
+      <div class="row-actions"><button id="anchor-now" type="button">Anclar ahora</button>
+        <button id="refresh-batches" class="secondary" type="button">Actualizar</button></div></div>
+    <p>Las huellas de evaluaciones, decisiones, asignaciones, datasets y bitácora se agrupan en lotes. Solo la raíz Merkle de cada lote se escribe en Fabric; «Verificar» la recalcula desde la base de datos y la compara con la del ledger.</p>
+    <div id="batch-summary"></div>
+    <div id="batch-items"></div>
+  </section>
+
+  <section id="opendata">
+    <div class="heading"><div><p class="eyebrow">OPEN DATA · ACCESO PÚBLICO</p><h2>Datos abiertos</h2></div>
+      <button id="refresh-catalog" class="secondary" type="button">Actualizar</button></div>
+    <p>Estadísticas anónimas del cumplimiento de plazos COGEP, solo de causas revisadas por un juez. Los grupos pequeños no se publican. Cualquiera puede descargar los datos y comprobar su huella contra la blockchain, sin iniciar sesión.</p>
+    <p><a href="/api/public/opendata/catalogo" target="_blank" rel="noopener">Catálogo DCAT (JSON-LD) ↗</a></p>
+    <div id="publish-box" hidden>
+      <h3>Publicar una nueva versión</h3>
+      <div class="row-actions"><button id="preview" class="secondary" type="button">Vista previa</button>
+        <button id="publish" type="button">Publicar</button></div>
+      <div id="preview-box"></div>
+    </div>
+    <div id="catalog-items" class="cards"></div>
+  </section>
+
+  <footer>Piloto local del módulo 06 (Plan TIC). Los datos no representan al sistema judicial ni sustituyen una decisión jurídica.</footer>
+</main>
+</body></html>
