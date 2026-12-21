@@ -24,3 +24,6 @@ infrastructure/fabric/gateway/target/
 
 # CA local y contraseñas generadas de los usuarios de prueba del piloto.
 storage/security/
+
+# Versiones del asistente copiadas para comparar en eval_chat_routing.py
+backend/tests/_*.py
