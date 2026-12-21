@@ -53,14 +53,14 @@ REGLAS: tuple[Regla, ...] = tuple(
     # ── Juez: contenido de SUS causas ────────────────────────────────────
     _r("GET", "/api/expediente /api/cogep/juicio /api/eval/causa /api/adaptativo/variabilidad "
               "/api/adaptativo/drift /api/adaptativo/alertas /api/harness/causa /api/harness/documentos "
-              "/api/harness/opciones", SOLO_JUEZ, causa="file")
+              "/api/harness/opciones /api/harness/ruta-optima", SOLO_JUEZ, causa="file")
     + _r("POST", "/api/harness/ejecutar", SOLO_JUEZ, causa="file")
     + _r("POST", "/api/cogep/chat /api/cogep/analisis /api/cogep/juicio-pdf", SOLO_JUEZ)   # la causa va en el cuerpo
     + _r("GET", "/api/v1/causas /api/v1/causas/{ref}/integridad /api/v1/evaluaciones /api/v1/evaluaciones/{id}", SOLO_JUEZ)
     + _r("POST", "/api/v1/evaluaciones /api/v1/evaluaciones/{id}/revision", SOLO_JUEZ)
     # ── Ambos: identidad, estado y conocimiento público del sistema (COGEP, BPMN, ontología) ──
     + _r("GET", "/api/v1/estado /api/v1/xai/busqueda-legal /api/v1/blockchain/registros/{id} "
-                "/api/expedientes /api/security/context /api/harness/estado "
+                "/api/expedientes /api/security/context /api/harness/estado /api/harness/skills "
                 "/api/ontology /api/ontology-info /api/dt-arch /api/validation /api/sdt-files /api/methodology "
                 "/api/maltg /api/workflow-files /api/workflow /api/cogep/kb /api/cogep/ontology "
                 "/api/cogep/alineacion /api/cogep/owl/verificacion /api/cogep/cq", AMBOS)

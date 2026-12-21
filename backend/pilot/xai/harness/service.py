@@ -22,19 +22,22 @@ import hashlib
 import json
 import math
 import re
+import statistics
+import time
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from . import HARNESS_ID, HARNESS_VERSION
-from .catalog import FINAL_FAMILIES, catalog_hash, family_of
+from . import HARNESS_ID, HARNESS_VERSION, planner
+from .catalog import catalog_hash, family_by_id, family_of
 from .compare import compare, cosine, tokens
 from .dates import find_dates, fold
 from .documents import analyze_case, public
 from .drafting import AVISO, conclusion_type, draft
 from .flow import ProcessModel, Step, norm_label
-from .ranking import Corpus, CaseState, evaluate_check, months_between, rank, why
+from .ranking import Corpus, CaseState, _cid, months_between, rank, why
 
 ACCEPTANCE = 0.70
 MODES = ("validacion", "continuacion")
@@ -71,6 +74,8 @@ _CORPUS_TEXTS: dict[str, tuple[str, dict[str, list[tuple[str, str]]]]] = {}
 _EFF_CACHE: dict[str, dict | None] = {}
 _ROUTE_CACHE: dict[str, tuple] = {}
 _ROUTE_MAX = 256
+_PLAN_CACHE: dict[str, dict] = {}   # rutas al FIN ya calculadas (por causa, fecha, corpus y antecedentes)
+_PLAN_MAX = 64
 _DOCS: dict[tuple, dict] = {}
 _DOCS_MAX = 8
 
@@ -115,9 +120,43 @@ def corpus_for(deps: Deps, model: ProcessModel, code: str) -> Corpus:
     return corpus
 
 
+STAMP_TTL = 30.0            # segundos: cada cuánto se vuelve a comprobar en disco si cambió el corpus
+_STAMPS: dict[tuple, tuple[float, str]] = {}
+
+
 def _corpus_stamp(deps: Deps, files: list[str]) -> str:
-    return hashlib.sha256("|".join(f"{f}:{(deps.cases_dir / f).stat().st_mtime_ns}" for f in files
-                                   if (deps.cases_dir / f).exists()).encode()).hexdigest()
+    """Huella del corpus (nombre y fecha de modificación de cada causa).
+
+    Consultar la fecha de 70 archivos en un volumen de Windows cuesta segundos, así que la
+    huella se recalcula como máximo cada ``STAMP_TTL`` segundos; si cambia la lista de causas,
+    se recalcula de inmediato."""
+    key = (str(deps.cases_dir), tuple(files))
+    cached = _STAMPS.get(key)
+    now = time.monotonic()
+    if cached and now - cached[0] < STAMP_TTL:
+        return cached[1]
+    stamp = hashlib.sha256("|".join(f"{f}:{(deps.cases_dir / f).stat().st_mtime_ns}" for f in files
+                                    if (deps.cases_dir / f).exists()).encode()).hexdigest()
+    _STAMPS.clear()
+    _STAMPS[key] = (now, stamp)
+    return stamp
+
+
+_FOLDERS: dict[str, tuple[float, tuple]] = {}
+
+
+def _folder_signature(folder: Path) -> tuple:
+    """Nombre, tamaño y fecha de los archivos de la causa, con la misma ventana que el corpus."""
+    cached = _FOLDERS.get(str(folder))
+    now = time.monotonic()
+    if cached and now - cached[0] < STAMP_TTL:
+        return cached[1]
+    files = sorted(folder.iterdir()) if folder.is_dir() else []
+    sig = tuple((f.name, st.st_size, st.st_mtime_ns) for f in files for st in [f.stat()] if f.is_file())
+    if len(_FOLDERS) > 64:
+        _FOLDERS.clear()
+    _FOLDERS[str(folder)] = (now, sig)
+    return sig
 
 
 def corpus_texts(deps: Deps, model: ProcessModel, code: str) -> dict[str, list[tuple[str, str]]]:
@@ -168,9 +207,7 @@ def corpus_effectiveness(deps: Deps, model: ProcessModel, code: str, family: str
 
 def _documents(deps: Deps, number: str, pasos: list[dict], ocr: bool) -> dict:
     """Análisis documental en memoria mientras no cambien los archivos de la causa ni la caché OCR."""
-    folder = deps.cases_dir / number
-    files = sorted(folder.iterdir()) if folder.is_dir() else []
-    key = (number, ocr, tuple((f.name, f.stat().st_size, f.stat().st_mtime_ns) for f in files if f.is_file()),
+    key = (number, ocr, _folder_signature(deps.cases_dir / number),
            _digest([(p.get("seq"), p.get("NombreProvidencia"), str(p.get("FechaProvidencia"))) for p in pasos]))
     if key in _DOCS:
         return _DOCS[key]
@@ -555,6 +592,116 @@ def options(deps: Deps, file: str, modo: str, corte: str | None = None, fecha: s
             "resto": [{"nodeId": o["nodeId"], "actividad": o["actividad"], "puntaje": o["puntaje"], "grupo": o["grupo"]}
                       for o in ranked[limit:]],
             "recomendada": {"nodeId": best["nodeId"], "actividad": best["actividad"], "puntaje": best["puntaje"]}}
+
+
+def warm(deps: Deps) -> dict:
+    """Precarga el modelo y el corpus de cada flujo presente (se llama al arrancar, en segundo plano)."""
+    t = time.perf_counter()
+    por_flujo: dict[str, dict] = {}
+    for f in sorted(deps.list_cases()):
+        try:
+            d = (deps.load_case_light or deps.load_case)(f)
+        except Exception:
+            continue
+        if isinstance(d, dict) and "error" not in d:
+            por_flujo.setdefault(_flow_code(d.get("pasos") or []), d)
+    for code, d in por_flujo.items():
+        try:
+            corpus_for(deps, model_for(deps, d), code)
+        except Exception:
+            continue
+    return {"flujos": len(por_flujo), "segundos": round(time.perf_counter() - t, 2)}
+
+
+def optimal_route(deps: Deps, file: str, *, ocr: bool = False) -> dict:
+    """Rutas hacia el evento FIN desde el estado actual, con tres criterios (ver planner.py).
+
+    Cada paso es una opción que el Harness declara procedente tras especular la ruta hasta ahí; el grafo
+    de familias (BPMN + trayectorias reales del corpus, dejar-uno-fuera) aporta probabilidad y duración."""
+    sc = _scenario(deps, file, "continuacion", None, None, ocr)
+    model: ProcessModel = sc["model"]
+    corpus = corpus_for(deps, model, sc["code"])
+    sc["deps"] = deps
+    key = _digest(["ruta-optima", sc["number"], sc["reference"].isoformat(), catalog_hash(), _CORPUS[sc["code"]][0],
+                   [(s.seq, s.nombre, s.fecha) for s in sc["state"].steps], sorted(d.get("sha256") or "" for d in sc["docs"]["documentos"])])
+    if key in _PLAN_CACHE:
+        return _PLAN_CACHE[key]
+    last = next((s for s in reversed(sc["state"].steps) if s.node_id and s.decisive), None)
+    if last is None:
+        raise HarnessError("La causa aún no tiene actuaciones decisivas desde las cuales planificar.")
+    inicio = last.family["id"]
+    arcos = planner.build_graph(model, corpus, file)
+    base = dict(sc)
+    cache: dict[tuple, list[dict]] = {(): _ranked(model, sc, corpus, file)}
+
+    def expand(prefijo: tuple) -> list[dict]:
+        if prefijo not in cache:
+            # Copia del escenario base: _apply_route reemplaza (no modifica) pasos, textos y estado.
+            s = dict(base, ruta=[])
+            try:
+                _apply_route(deps, s, corpus, file, list(prefijo))
+                cache[prefijo] = _ranked(model, s, corpus, file)
+            except HarnessError:
+                cache[prefijo] = []
+        return cache[prefijo]
+
+    rutas = {}
+    for criterio in planner.CRITERIOS:
+        hallada = planner.search(expand, arcos, inicio, criterio)
+        if hallada:
+            ruta, validada = hallada
+            rutas[criterio] = planner.describe(ruta) | {"validada_completa": validada}
+            rutas[criterio]["corpus"] = planner.same_route(corpus, file, inicio, [e.destino for e in ruta])
+    if not rutas:
+        raise HarnessError("Ni el flujo BPMN ni las causas del corpus conectan el estado actual con un evento FIN.")
+    out = {
+        "harness": HARNESS_ID, "version": HARNESS_VERSION, "causa": sc["number"],
+        "desde": {"familia": inicio, "actividad": last.label, "fecha": last.fecha, "etapa": model.stage_name(last.stage_idx)},
+        "criterios": planner.CRITERIOS, "rutas": rutas, "estados_evaluados": len(cache),
+        "grafo": {"familias": len({f for f in arcos} | {e.destino for outs in arcos.values() for e in outs.values()}),
+                  "arcos": sum(len(outs) for outs in arcos.values()),
+                  "causas_corpus": sum(1 for n, _, _ in corpus.timelines if n != _cid(file))},
+        "supuestos": [f"Sin datos de duración se suponen {planner.SUPUESTO_DIAS} días calendario por actuación "
+                      f"({HYP_GAP_DAYS} días hábiles sin impugnación).",
+                      "Las probabilidades combinan el sustento del Harness con causas reales del mismo procedimiento; "
+                      "no son una predicción del caso."],
+    }
+    if len(_PLAN_CACHE) >= _PLAN_MAX:
+        _PLAN_CACHE.pop(next(iter(_PLAN_CACHE)))
+    _PLAN_CACHE[key] = out
+    return out
+
+
+def corpus_endings(deps: Deps, file: str) -> dict:
+    """Cómo concluyeron las otras causas del mismo flujo (dejar-uno-fuera) y cuánto tardaron.
+
+    Solo cifras agregadas: nunca números ni textos de otras causas."""
+    data = deps.load_case(file)
+    if not isinstance(data, dict) or "error" in data:
+        raise HarnessError(f"Causa inválida o desconocida: {file}")
+    model = model_for(deps, data)
+    code = _flow_code(data.get("pasos") or [])
+    corpus = corpus_for(deps, model, code)
+    me = _cid(file)
+    otras = [(n, t, d) for n, t, d in corpus.timelines if n != me]
+    finales = Counter(f for n, f in corpus.endings if n != me)
+    duraciones: dict[str, list[int]] = defaultdict(list)
+    for n, t, d in otras:
+        if d and len(t) >= 1:
+            try:
+                dias = (date.fromisoformat(t[-1][1][:10]) - date.fromisoformat(t[0][1][:10])).days
+            except (TypeError, ValueError):
+                continue
+            duraciones[t[-1][0]].append(dias)
+    concluidas = sum(finales.values())
+    todas = [x for v in duraciones.values() for x in v]
+    return {"flujo": model.codigo, "procedimiento": model.nombre, "causas": len(otras), "concluidas": concluidas,
+            "duracion_mediana_dias": int(statistics.median(todas)) if todas else None,
+            "finales": [{"familia": f, "nombre": family_by_id(f)["nombre"], "causas": k,
+                         "porcentaje": round(100 * k / concluidas) if concluidas else 0,
+                         "duracion_mediana_dias": int(statistics.median(duraciones[f])) if duraciones.get(f) else None}
+                        for f, k in finales.most_common()],
+            "nota": "Duración: desde la primera hasta la última actuación decisiva de cada causa concluida."}
 
 
 def run(deps: Deps, file: str, modo: str, opcion: str, corte: str | None = None, fecha: str | None = None,

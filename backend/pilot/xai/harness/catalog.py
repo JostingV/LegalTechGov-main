@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from functools import lru_cache
 
 from .dates import fold
 
@@ -201,6 +202,7 @@ CHECKS = {
 }
 
 
+@lru_cache(maxsize=8192)
 def family_of(label: str) -> dict:
     """Familia procesal de una actividad por su nombre (sin tildes, minúsculas)."""
     text = re.sub(r"\s+", " ", fold(label or "")).strip()

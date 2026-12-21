@@ -252,10 +252,12 @@ class Corpus:
     endings: list[tuple[str, str]] = field(default_factory=list)            # (causa, familia con que concluyó)
     paths: list[tuple[str, list[tuple[int | None, str]]]] = field(default_factory=list)  # (causa, [(etapa, familia)])
     transitions: list[tuple[str, str, str]] = field(default_factory=list)    # (causa, familia previa, familia siguiente)
+    # (causa, [(familia, fecha ISO, actividad BPMN)] de sus actuaciones decisivas, ¿concluyó?): base del planificador
+    timelines: list[tuple[str, list[tuple[str, str, str]], bool]] = field(default_factory=list)
 
     @classmethod
     def build(cls, cases: list[tuple[str, list[Step]]], model: ProcessModel) -> "Corpus":
-        records, endings, paths, transitions = [], [], [], []
+        records, endings, paths, transitions, timelines = [], [], [], [], []
         for name, steps in cases:
             name = _cid(name)
             done, _ = concluding_step(model, steps)
@@ -265,6 +267,7 @@ class Corpus:
             paths.append((name, [(s.stage_idx, s.family["id"]) for s in decisive] + ([(None, "fin")] if done else [])))
             transitions.extend((name, a.family["id"], b.family["id"]) for a, b in zip(decisive, decisive[1:])
                                if a.family["id"] != b.family["id"])
+            timelines.append((name, [(s.family["id"], s.fecha, s.label) for s in decisive], bool(done)))
             reached = model.reached(steps)
             if reached is None:
                 continue
@@ -273,7 +276,7 @@ class Corpus:
                 nxt = model.next_decisive(steps, cut)
                 if nxt:
                     records.append((name, idx, norm_label(nxt.label), nxt.family["id"]))
-        return cls(records, endings, paths, transitions)
+        return cls(records, endings, paths, transitions, timelines)
 
     def support(self, stage_idx: int | None, label: str, family: str, exclude: str, previous: str | None = None) -> dict:
         exclude = _cid(exclude)

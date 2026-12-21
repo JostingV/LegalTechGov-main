@@ -889,11 +889,20 @@ function wfChatSync(){
   return file;
 }
 
-function wfChatPush(who, text, fuentes){
+// skills: traza del enrutador (hub › skill, puntaje y términos que decidieron), una por pregunta respondida.
+function wfChatPush(who, text, fuentes, skills){
   const box=wfChatEl('wf-chat-msgs'); if(!box) return null;
   const d=document.createElement('div');
   d.className='wf-chat-bub '+who;
   d.textContent=text;
+  (skills||[]).filter(Boolean).forEach(s=>{
+    const k=document.createElement('small');
+    k.className='wf-chat-skill';
+    k.textContent=(s.hub_nombre||s.hub)+' › '+(s.nombre||s.skill)+(typeof s.puntaje==='number' ? ' · '+Math.round(s.puntaje*100)+'%' : '');
+    const why=[].concat(s.claves||[], (s.terminos||[]).filter(t=>!(s.claves||[]).includes(t)));
+    k.title='Skill elegida por el enrutador determinista'+(why.length ? ': '+why.join(', ') : '');
+    d.appendChild(k);
+  });
   if(fuentes && fuentes.length){
     const src=document.createElement('small');
     src.className='wf-chat-src';
@@ -946,7 +955,7 @@ async function wfChatAsk(question){
         : r.status===403 ? 'No tiene acceso a esta causa.' : 'No pude responder ahora ('+(j.detail||r.status)+').');
       return;
     }
-    wfChatPush('bot', j.answer||'Sin respuesta.', j.fuentes);
+    wfChatPush('bot', j.answer||'Sin respuesta.', j.fuentes, j.skills || (j.skill ? [j.skill] : []));
     wfChatChips(j.sugerencias||[]);
   }catch(e){
     if(typing) typing.remove();

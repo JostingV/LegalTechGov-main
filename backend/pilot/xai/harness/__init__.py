@@ -8,4 +8,4 @@ documento real cuando existe. Todo cálculo es reproducible y declara su procede
 """
 
 HARNESS_ID = "harness-xai"
-HARNESS_VERSION = "1.0.0"
+HARNESS_VERSION = "1.1.0"

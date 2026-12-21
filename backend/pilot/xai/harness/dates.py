@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import datetime
+from functools import lru_cache
 
 MONTHS = {"enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6, "julio": 7,
           "agosto": 8, "septiembre": 9, "setiembre": 9, "octubre": 10, "noviembre": 11, "diciembre": 12}
@@ -39,13 +40,26 @@ MONTH_RE = "|".join(sorted(MONTHS, key=len, reverse=True))
 YEAR_MIN, YEAR_MAX = 1990, 2099
 
 
+_FOLD_TABLE: dict[int, str] = {}
+
+
+def _fold_char(ch: str) -> str:
+    base = "".join(c for c in unicodedata.normalize("NFD", ch) if not unicodedata.combining(c)).lower()
+    return base if len(base) == 1 else ch.lower()[:1] or " "
+
+
+@lru_cache(maxsize=4096)
 def fold(text: str) -> str:
-    """Minúsculas sin tildes, conservando la longitud (las posiciones siguen siendo válidas)."""
-    out = []
-    for ch in text or "":
-        base = "".join(c for c in unicodedata.normalize("NFD", ch) if not unicodedata.combining(c)).lower()
-        out.append(base if len(base) == 1 else ch.lower()[:1] or " ")
-    return "".join(out)
+    """Minúsculas sin tildes, conservando la longitud (las posiciones siguen siendo válidas).
+
+    Cada carácter se normaliza una sola vez y se guarda en una tabla; el texto completo se
+    traduce después con ``str.translate`` (en C). Los textos repetidos salen de la caché."""
+    if not text:
+        return ""
+    nuevos = {ch for ch in set(text) if ord(ch) not in _FOLD_TABLE}
+    for ch in nuevos:
+        _FOLD_TABLE[ord(ch)] = _fold_char(ch)
+    return text.translate(_FOLD_TABLE)
 
 
 def words_to_int(words: str) -> int | None:

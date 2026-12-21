@@ -1,7 +1,10 @@
 """Pruebas del Asistente COGEP con una causa sintética (sin base de datos, harness ni red)."""
 
+import dataclasses
+import os
 import unittest
 from datetime import date, datetime
+from unittest.mock import patch
 
 from pilot import cogep_chat as C
 
@@ -101,6 +104,45 @@ class ChatTest(unittest.TestCase):
             self.assertNotEqual(ask(s)["intent"], "fallback", s)
         self.assertEqual(ask("¿Qué plazo hay para la sentencia?")["intent"], "acto_plazo:act_sentencia")
         self.assertEqual(ask("¿Qué plazo hay para apelar?")["intent"], "acto_plazo:act_apelacion")
+
+
+
+class IntegrityTest(unittest.TestCase):
+    """La respuesta de integridad usa la verificación real: expediente y evaluación anclada en Fabric."""
+    Q = "¿Se verificó la integridad de la causa en la blockchain?"
+
+    def ask_with(self, verify):
+        return C.answer(dataclasses.replace(DEPS, verify_case=verify), "c.json", self.Q)
+
+    def test_verified_case_reports_both_checks_and_block(self):
+        r = self.ask_with(lambda f: {"evaluada": True, "expediente_integro": True, "actuaciones": 3,
+                                     "estado_blockchain": "VERIFICADO", "bloque": 7})
+        self.assertEqual(r["intent"], "integridad")
+        self.assertIn("sus 3 actuaciones", r["answer"])
+        self.assertIn("bloque 7", r["answer"])
+
+    def test_tampering_and_changed_file_are_reported(self):
+        r = self.ask_with(lambda f: {"evaluada": True, "expediente_integro": False, "actuaciones": 4,
+                                     "estado_blockchain": "ALTERADO", "bloque": 7})
+        self.assertIn("cambió desde la última evaluación", r["answer"])
+        self.assertIn("NO coincide", r["answer"])
+
+    def test_unevaluated_or_unavailable_are_honest(self):
+        self.assertIn("aún no tiene una evaluación", self.ask_with(lambda f: {"evaluada": False})["answer"])
+        def falla(f):
+            raise RuntimeError("sin base de datos")
+        self.assertIn("No pude consultar", self.ask_with(falla)["answer"])
+
+
+class MainWiringTest(unittest.TestCase):
+    """main.py debe construir el chat con dependencias existentes (evita un NameError en producción)."""
+
+    def test_chat_builds_from_main(self):
+        defaults = {"DATABASE_URL": "sqlite://", "OIDC_ISSUER": "http://test/realm", "OIDC_INTERNAL_BASE": "http://test/realm",
+                    "OIDC_CLIENT_SECRET": "test" * 10, "CASE_PSEUDONYM_KEY": "test" * 10}
+        with patch.dict(os.environ, {k: v for k, v in defaults.items() if k not in os.environ}):
+            import main
+        self.assertEqual(main.cogep_chat_answer("no-existe.json", "hola")["intent"], "error")
 
 
 if __name__ == "__main__":

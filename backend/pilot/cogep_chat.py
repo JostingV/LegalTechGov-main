@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Callable
 
+from pilot.xai.harness.hubs import Hub, Registro, Skill, coincide, terminos
+
 try:
     from pilot.xai.harness.drafting import nice_label
 except Exception:                                   # pragma: no cover - el asistente funciona sin el harness
@@ -95,7 +97,7 @@ class ChatDeps:
     business_days: Callable[[datetime, datetime], int]
     harness: Any = None                               # módulo pilot.xai.harness.service
     harness_deps: Callable[[], Any] | None = None
-    verify_ledger: Callable[[str], dict] | None = None
+    verify_case: Callable[[str], dict | None] | None = None   # integridad: expediente y anclaje en Fabric
     today: Callable[[], date] = date.today
 
 
@@ -111,17 +113,7 @@ class Question:
         self.content = [w for w in self.words if w not in STOP]
 
     def has(self, *patterns: str) -> bool:
-        for p in patterns:
-            if " " in p:
-                rx = r"\b" + re.escape(p).replace(r"\*", r"\w*") + (r"" if p.endswith("*") else r"\b")
-                if re.search(rx, self.text):
-                    return True
-            elif p.endswith("*"):
-                if any(w.startswith(p[:-1]) for w in self.words):
-                    return True
-            elif p in self.words:
-                return True
-        return False
+        return any(coincide(p, self.text, self.words) for p in patterns)
 
     def act(self) -> str | None:
         return next((aid for aid, pats in ACTOS if self.has(*pats)), None)
@@ -238,55 +230,67 @@ def answer(deps: ChatDeps, file: str, question: str) -> dict:
     c = Case(deps, file, data)
 
     if not q.words:
-        return _help(c, q.greeting)
+        return _traced(_help(c, q.greeting), SKILL["ayuda"], 1.0)
     if q.has("gracias", "ok", "vale", "perfecto", "listo") and len(q.content) <= 2:
         return _reply("Con gusto. ¿Algo más sobre la causa?", "gracias", ["¿Qué actuación sigue?", "¿Qué plazos se incumplieron?"], [])
-    if q.has("ayuda", "puedes", "podrias hacer", "sabes", "funciona", "opciones") and not q.act():
-        return _help(c, False)
 
-    art = q.article()
-    if art:
-        return _article(c, *art)
-    if q.has("siguiente", "sigue", "proxim*", "recomiend*", "recomendac*", "que hago", "que debo", "que corresponde", "que procede"):
-        return _next(c)
-    aid = q.act()
-    if q.has("incumpl*", "retras*", "atras*", "alerta*", "vencid*", "demora*", "mora", "fuera de plazo") and not aid:
-        return _breaches(c)
-    if aid:
-        return _act(c, q, aid)
-    if q.has("salud", "diagnostic*", "como va", "como esta", "evaluacion general"):
-        return _health(c)
-    if q.has("actor", "actora", "demandad*", "demandant*", "partes", "accionante*", "quien demanda", "arrendatari*", "arrendador*"):
-        return _parties(c)
-    if q.has("juez", "jueza", "juzgador*", "judicatura", "unidad judicial", "quien tramit*", "secretari*", "responsable*"):
-        return _court(c)
-    if q.has("estado", "activa", "activo", "conclu*", "finaliz*", "terminad*", "etapa actual", "en que etapa", "en que va", "donde esta", "vigente"):
-        return _status(c)
-    if q.has("plazo*", "termino*", "terminos"):
-        return _terms(c)
-    if q.has("procedimiento", "via procesal", "sumario", "ordinario", "monitorio", "etapas", "tipo de proceso"):
-        return _procedure(c)
-    if q.has("historial", "actuaciones", "movimientos", "cronolog*", "providencias", "cuantas", "ultim*", "primera"):
-        return _history(c, q)
-    if q.has("inicio", "inicia*", "ingres*", "empez*", "duracion", "dura", "lleva", "cuanto tiempo", "antiguedad"):
-        return _dates(c)
-    if q.has("cuantia", "monto", "valor", "dinero", "cuanto reclama", "cuanto se reclama", "canon", "renta"):
-        return _amount(c)
-    if q.has("materia", "trata", "asunto", "sobre que", "tipo de juicio", "pretension", "pide", "reclama", "hechos"):
-        return _subject(c)
-    if q.has("documento*", "pdf*", "archivos", "escritos", "anexos", "ocr"):
-        return _documents(c)
-    if q.has("blockchain", "integridad", "ledger", "hash", "alterad*", "cadena", "fabric", "anclaj*", "anclad*", "manipul*"):
-        return _integrity(c)
-    return _legal(c, q)
+    partes = _parts(q)
+    if len(partes) == 2:                                  # pregunta compuesta: dos skills distintas, a lo sumo
+        e1, e2 = (_route_one(p) for p in partes)
+        if e1 and e2 and e1.skill.id != e2.skill.id and min(e1.puntaje, e2.puntaje) >= 0.45:
+            r1, r2 = (_run(c, p, e) for p, e in ((partes[0], e1), (partes[1], e2)))
+            out = _reply(f"{r1['answer']}\n\n— — —\n\n{r2['answer']}", r1["intent"],
+                         list(dict.fromkeys(r1["sugerencias"] + r2["sugerencias"])),
+                         list(dict.fromkeys(r1["fuentes"] + r2["fuentes"])))
+            out["skill"], out["skills"] = r1.get("skill"), [r1.get("skill"), r2.get("skill")]
+            return out
+    best = _route_one(q)
+    if best is None:
+        return _open(c, q)
+    return _run(c, q, best)
+
+
+def _route_one(q: "Question"):
+    elegidas = REGISTRO.elegir(q.text, {"articulo": q.article(), "acto": q.act()})
+    return elegidas[0] if elegidas else None
+
+
+def _parts(q: "Question") -> list["Question"]:
+    """«¿En qué estado está? ¿Y qué sigue?» → dos preguntas (solo si ambas tienen contenido propio)."""
+    trozos = [t for t in re.split(r"\?|;|\by ademas\b|\btambien\b", q.text) if len(re.findall(r"[a-z0-9]+", norm(t))) >= 2]
+    if len(trozos) != 2:
+        return [q]
+    qs = [Question(t) for t in trozos]
+    return qs if all(len(x.content) >= 1 for x in qs) else [q]
+
+
+def _run(c: "Case", q: "Question", e) -> dict:
+    try:
+        out = e.skill.run(c, q)
+    except Exception as exc:                          # una skill que falla no tumba el asistente
+        out = _reply(f"No pude completar «{e.skill.nombre}»: {exc}", e.skill.id, [], list(e.skill.fuentes))
+    return _traced(out, e.skill, e.puntaje, e)
+
+
+def _traced(out: dict, skill, puntaje: float, eleccion=None) -> dict:
+    hub = REGISTRO.hubs.get(skill.hub)
+    out["skill"] = eleccion.traza(hub) if eleccion else {"skill": skill.id, "nombre": skill.nombre, "hub": skill.hub,
+                                                          "hub_nombre": hub.nombre if hub else skill.hub, "puntaje": puntaje}
+    return out
+
+
+def skills_catalog() -> dict:
+    return REGISTRO.catalogo()
 
 
 def _help(c: Case, greeting: bool) -> dict:
     return _reply(
         f"{'Hola. ' if greeting else ''}Respondo sobre esta causa con datos verificables, sin inventar: plazos y su cumplimiento, "
         "cada actuación (sentencia, citación, apelación…), las partes, el estado y la etapa, la siguiente actuación sugerida "
-        "por el Harness XAI, los documentos y lo que dice un artículo del COGEP.",
-        "ayuda", ["¿En qué estado está la causa?", "¿Qué actuación sigue?", "¿Qué plazos se incumplieron?"], [])
+        "por el Harness XAI, la ruta más óptima hasta el evento FIN, cómo terminan causas similares, los documentos, la "
+        "integridad en blockchain y lo que dice un artículo del COGEP. Las preguntas se dirigen a la skill que corresponde "
+        "y cada respuesta indica de qué hub y skill salió.",
+        "ayuda", ["¿En qué estado está la causa?", "¿Cuál es el camino más óptimo para llegar al FIN?", "¿Qué plazos se incumplieron?"], [])
 
 
 def _health(c: Case) -> dict:
@@ -557,18 +561,41 @@ def _documents(c: Case) -> dict:
     return _reply(text, "documentos", ["¿Quiénes son las partes?", "¿De qué trata la causa?"], ["Documentos de la causa"])
 
 
+BLOCKCHAIN_TXT = {
+    "VERIFICADO": "✔ verificada: su huella está en un lote cuya raíz coincide con la escrita en Hyperledger Fabric",
+    "ALTERADO": "✘ NO coincide con lo anclado en Fabric: el resultado guardado fue modificado",
+    "PENDIENTE_DE_LOTE": "en cola: se agrupará en un lote en unos segundos",
+    "PENDIENTE_DE_ANCLAJE": "en un lote que aún se está escribiendo en Fabric",
+    "FABRIC_NO_DISPONIBLE": "no se pudo consultar ahora: Fabric no responde",
+}
+
+
 def _integrity(c: Case) -> dict:
-    text = ("Las evaluaciones de la causa se registran en lotes Merkle anclados en Hyperledger Fabric. "
-            "El estado del anclaje y la verificación están en «Análisis de la causa → Integridad».")
-    if c.deps.verify_ledger:
-        try:
-            v = c.deps.verify_ledger(c.file)
-            if "error" not in v:
-                text += (f"\n\nHuella local de las {v.get('checked_blocks')} actuaciones: "
-                         f"{'íntegra' if v.get('valid') else 'NO coincide'} (verificada ahora).")
-        except Exception:
-            pass
-    return _reply(text, "integridad", ["¿En qué estado está la causa?"], ["Registro de integridad"])
+    """Dos comprobaciones hechas en el momento: el expediente y la evaluación anclada."""
+    fuentes = ["Registro de integridad (Hyperledger Fabric)"]
+    sugerencias = ["¿En qué estado está la causa?"]
+    try:
+        v = c.deps.verify_case(c.file) if c.deps.verify_case else None
+    except Exception:
+        v = None
+    if v is None:
+        text = ("No pude consultar el registro de integridad en este momento. "
+                "Puede verificarlo en «Análisis de la causa → Integridad».")
+    elif not v.get("evaluada"):
+        text = ("Esta causa aún no tiene una evaluación registrada, así que no hay una huella anclada con la cual comparar. "
+                "Al evaluarla con los agentes, la huella del expediente y del resultado se ancla en Hyperledger Fabric.")
+    else:
+        if v["expediente_integro"]:
+            exp = f"✔ íntegro: sus {v['actuaciones']} actuaciones producen la misma huella que en la última evaluación."
+        else:
+            exp = "✘ cambió desde la última evaluación: su huella actual no coincide con la registrada."
+        estado = v.get("estado_blockchain") or ""
+        cadena = BLOCKCHAIN_TXT.get(estado, estado.lower() or "sin datos")
+        if estado == "VERIFICADO" and v.get("bloque") is not None:
+            cadena += f" (bloque {v['bloque']})"
+        text = (f"Comprobado ahora:\n• Expediente: {exp}\n• Evaluación registrada: {cadena}."
+                "\n\nEl detalle está en «Análisis de la causa → Integridad».")
+    return _reply(text, "integridad", sugerencias, fuentes)
 
 
 def _next(c: Case) -> dict:
@@ -632,17 +659,256 @@ def _legal_hits(c: Case, query: str, k: int = 2, min_score: float = 6.0) -> list
     return [f"{h['article']} — {h['title']}: «{h['excerpt']}»" for h in idx.search(query, k=k) if h["score"] >= min_score]
 
 
-def _legal(c: Case, q: Question) -> dict:
-    hits = _legal_hits(c, " ".join(q.content)) if len(q.content) >= 1 else []
-    if hits:
-        return _reply("No es un dato de la causa; esto es lo más relacionado en el COGEP:\n\n" + "\n\n".join(hits) +
-                      "\n\n(Búsqueda por términos: verifique el artículo completo.)", "normativa",
-                      ["¿Qué actuación sigue?", "¿En qué estado está la causa?"], ["COGEP (índice normativo, BM25)"])
-    return _reply("No tengo ese dato en el expediente, los documentos ni el COGEP indexado. Puedo responder sobre plazos, "
-                  "actuaciones, partes, estado, la siguiente actuación, documentos o un artículo del COGEP.", "fallback",
-                  ["¿En qué estado está la causa?", "¿Qué actuación sigue?", "¿Qué plazos se incumplieron?"], [])
-
-
 def _cut(text: str, n: int) -> str:
     text = re.sub(r"\s+", " ", str(text or "")).strip()
     return text if len(text) <= n else text[: n - 1].rsplit(" ", 1)[0] + "…"
+
+
+# ── Hub Harness XAI: ruta al FIN y comparación con el corpus ─────────────────────
+
+CRITERIO_TXT = {"recomendada": "recomendada (la que el Harness sustenta paso a paso)",
+                "rapida": "más rápida (menos tiempo estimado)", "corta": "más corta (menos actuaciones)"}
+
+
+def _harness_ready(c: Case) -> bool:
+    return c.deps.harness is not None and c.hdeps() is not None
+
+
+def _route_steps(ruta: dict) -> list[dict]:
+    return [p for p in ruta["pasos"] if p["familia"] != "fin"]
+
+
+def _route_line(ruta: dict) -> str:
+    pasos = _route_steps(ruta)
+    cadena = " → ".join(nice_label(p["actividad"]) for p in pasos) + (" → FIN" if pasos else "FIN")
+    nota = " Depende de que las partes actúen (p. ej., que el deudor pague)." if ruta.get("depende_de_partes") else ""
+    return f"{cadena} ({len(pasos)} actuación(es), ≈{ruta['dias']} días).{nota}"
+
+
+def _route(c: Case, q: Question) -> dict:
+    fuentes = ["Harness XAI · planificador de rutas (determinista)", "Flujo BPMN", "Corpus de causas del mismo procedimiento"]
+    if not (_harness_ready(c) and hasattr(c.deps.harness, "optimal_route")):
+        return _reply("El Harness XAI no está disponible para planificar la ruta.", "ruta_optima", [], [])
+    try:
+        r = c.deps.harness.optimal_route(c.hdeps(), c.file)
+    except Exception as exc:
+        return _reply(f"No pude planificar la ruta al evento FIN: {exc}", "ruta_optima", ["¿Qué actuación sigue?"], fuentes)
+    rutas = r["rutas"]
+    pref = ("rapida" if q.has("rapid*", "pronto", "antes posible", "menos tiempo", "agiliz*", "aceler*") else
+            "corta" if q.has("corto", "corta", "menos pasos", "menos actuaciones", "menor numero") else "recomendada")
+    pref = pref if pref in rutas else next(iter(rutas))
+    main = rutas[pref]
+    d = r["desde"]
+    pasos = _route_steps(main)
+    lines = [f"Desde «{nice_label(d['actividad'])}» ({fecha(d['fecha'])}), la ruta {CRITERIO_TXT[pref]} al evento FIN:"]
+    if not pasos:
+        lines.append("• El proceso ya puede concluir: el evento FIN está disponible ahora mismo.")
+    for i, p in enumerate(pasos, 1):
+        extra = []
+        if p["articulos"]:
+            extra.append(", ".join(p["articulos"]))
+        if p["sustento_harness"] is not None:
+            extra.append(f"sustento {round(p['sustento_harness'] * 100)}%")
+        extra.append(f"≈{p['dias']} días" + (" (supuesto)" if p["dias_supuesto"] else f" (mediana de {p['muestras_dias']} causa(s))"))
+        if p["depende_de_partes"]:
+            extra.append("depende de las partes")
+        if not p["validado"]:
+            extra.append("sin validar")
+        lines.append(f"{i}. {nice_label(p['actividad'])} — {' · '.join(extra)}")
+    if pasos:
+        lines.append(f"{len(pasos) + 1}. Evento FIN: conclusión y archivo.")
+        lines.append(f"\nTotal: {len(pasos)} actuación(es), ≈{main['dias']} días calendario; respaldo medio por paso "
+                     f"{round((main['respaldo_medio'] or 0) * 100)}%.")
+    vistos = {tuple(p["familia"] for p in main["pasos"])}
+    alternativas = []
+    for crit in ("recomendada", "rapida", "corta"):
+        alt = rutas.get(crit)
+        if crit == pref or not alt or tuple(p["familia"] for p in alt["pasos"]) in vistos:
+            continue
+        vistos.add(tuple(p["familia"] for p in alt["pasos"]))
+        alternativas.append(f"• Ruta {CRITERIO_TXT[crit].split(' (')[0]}: {_route_line(alt)}")
+    if alternativas:
+        lines += ["\nAlternativas:"] + alternativas
+    cp = main.get("corpus") or {}
+    if cp.get("causas_comparadas"):
+        lines.append(f"\nEn el corpus, {cp['siguieron_igual']} de {cp['causas_comparadas']} causas que pasaron por "
+                     f"«{nice_label(d['actividad'])}» siguieron exactamente esta ruta"
+                     + (f" (parecido máximo {round(cp['similitud_maxima'] * 100)}%)." if cp.get("similitud_maxima") else "."))
+    lines.append("\nCómo se calculó: en cada paso el Harness comprobó las precondiciones legales después de especular los pasos "
+                 f"anteriores; probabilidades y duraciones salen del BPMN y de {r['grafo']['causas_corpus']} causas reales del "
+                 "mismo procedimiento. Sin datos de duración se suponen 15 días hábiles por actuación. Es una guía, no una predicción.")
+    sug = ["¿Cuál es la ruta más rápida al FIN?" if pref != "rapida" else "¿Cuál es la ruta recomendada al FIN?",
+           "¿Cómo suelen terminar causas como esta?", "¿Qué actuación sigue?"]
+    return _reply("\n".join(lines), "ruta_optima", sug, fuentes)
+
+
+def _endings(c: Case) -> dict:
+    fuentes = ["Harness XAI · corpus de causas (cifras agregadas)"]
+    if not (_harness_ready(c) and hasattr(c.deps.harness, "corpus_endings")):
+        return _reply("El Harness XAI no está disponible para comparar con otras causas.", "finales", [], [])
+    try:
+        e = c.deps.harness.corpus_endings(c.hdeps(), c.file)
+    except Exception as exc:
+        return _reply(f"No pude comparar con otras causas: {exc}", "finales", [], fuentes)
+    if not e["concluidas"]:
+        return _reply(f"Ninguna de las {e['causas']} causas del flujo {e['flujo']} en el corpus ha concluido todavía.", "finales",
+                      ["¿Cuál es el camino más óptimo para llegar al FIN?"], fuentes)
+    lines = [f"De {e['causas']} causas del mismo procedimiento ({e['procedimiento'] or 'flujo ' + e['flujo']}), "
+             f"{e['concluidas']} ya concluyeron:"]
+    for f in e["finales"][:6]:
+        dur = f" · mediana ≈{f['duracion_mediana_dias']} días" if f["duracion_mediana_dias"] is not None else ""
+        lines.append(f"• {f['nombre']}: {f['causas']} ({f['porcentaje']}%){dur}")
+    if e["duracion_mediana_dias"] is not None:
+        lines.append(f"\nDuración mediana de las concluidas: ≈{e['duracion_mediana_dias']} días ({e['nota'][10:].rstrip('.')}).")
+    lines.append("Son cifras agregadas: no se muestran datos de otras causas.")
+    return _reply("\n".join(lines), "finales", ["¿Cuál es el camino más óptimo para llegar al FIN?", "¿En qué estado está la causa?"], fuentes)
+
+
+def _open(c: Case, q: Question) -> dict:
+    """Ninguna skill se reconoce con confianza: busca en las actuaciones de la causa y en el COGEP, y propone skills."""
+    want = {t for t in terminos(q.text) if not t.startswith("@") and len(t) >= 4}
+    acts = []
+    if want:
+        for a in c.acts:
+            name = a.get("NombreProvidencia") or ""
+            if want & set(terminos(name)):
+                acts.append(f"• {fecha(a.get('FechaProvidencia'))} — {nice_label(name)}")
+    hits = _legal_hits(c, " ".join(q.content)) if q.content else []
+    near = [e for e in REGISTRO.elegir(q.text + " " + " ".join(q.content), {}) if e.skill.ejemplos][:2] if q.content else []
+    sug = [e.skill.ejemplos[0] for e in near] or ["¿En qué estado está la causa?", "¿Cuál es el camino más óptimo para llegar al FIN?"]
+    if acts:
+        text = f"En el expediente encontré {len(acts)} actuación(es) relacionadas:\n" + "\n".join(acts[:8])
+        if hits:
+            text += "\n\nEn el COGEP:\n\n" + "\n\n".join(hits[:1])
+        return _reply(text, "busqueda", sug, ["Expediente SATJE"] + (["COGEP (índice normativo, BM25)"] if hits else []))
+    if hits:
+        return _reply("No es un dato de la causa; esto es lo más relacionado en el COGEP:\n\n" + "\n\n".join(hits) +
+                      "\n\n(Búsqueda por términos: verifique el artículo completo.)", "normativa", sug, ["COGEP (índice normativo, BM25)"])
+    return _reply("No tengo ese dato en el expediente, los documentos ni el COGEP indexado. Puedo responder sobre plazos, "
+                  "actuaciones, partes, estado, la siguiente actuación, la ruta más óptima al FIN, cómo terminan causas "
+                  "similares, documentos, integridad o un artículo del COGEP.", "fallback",
+                  sug + ["¿Qué plazos se incumplieron?"], [])
+
+
+# ── Registro de hubs y skills (el orden desempata) ──────────────────────────────
+
+HUBS = [
+    Hub("asistente", "Asistente", "Qué sabe hacer el asistente."),
+    Hub("normativa", "Normativa COGEP", "Texto de los artículos del COGEP y reglas que el sistema aplica."),
+    Hub("harness", "Harness XAI", "Razonamiento determinista sobre el proceso: siguiente actuación, ruta al FIN y corpus."),
+    Hub("plazos", "Plazos COGEP", "Términos procesales en días hábiles y su cumplimiento en la causa."),
+    Hub("expediente", "Expediente", "Datos del expediente SATJE y de los documentos de la causa."),
+    Hub("integridad", "Integridad", "Verificación del expediente y de la evaluación anclada en Hyperledger Fabric."),
+]
+
+SKILLS = [
+    Skill("ayuda", "asistente", "Qué puedo preguntar", "Explica las capacidades del asistente.",
+          ("¿Qué puedes hacer?", "¿Cómo funciona el asistente?", "ayuda"),
+          (("ayuda", 1.0), ("que puedes", 0.9), ("puedes hacer", 0.9), ("podrias hacer", 0.9), ("que sabes", 0.8),
+           ("funciona", 0.5), ("que haces", 0.8)), excluye_entidad="acto",
+          run=lambda c, q: _help(c, False)),
+    Skill("articulo", "normativa", "Artículo del COGEP", "Texto de un artículo del COGEP y dónde lo aplica el sistema.",
+          ("¿Qué dice el Art. 333?", "Artículo 93 del COGEP", "¿Qué establece el artículo 245?"),
+          (("dice", 0.4), ("articulo*", 0.5), ("art", 0.5), ("establece", 0.4)), entidad="articulo", requiere_entidad=True,
+          fuentes=("COGEP (índice normativo)",), run=lambda c, q: _article(c, *q.article())),
+    Skill("ruta_optima", "harness", "Ruta óptima al FIN",
+          "Camino más óptimo, recomendado, rápido o corto para llegar al evento final y concluir el proceso, validado paso a paso.",
+          ("¿Cuál es el camino más óptimo para llegar al evento final?", "¿Cómo termino este proceso lo antes posible?",
+           "¿Qué ruta lleva al FIN?", "¿Cuánto falta para que concluya la causa?", "¿Qué pasos faltan para cerrar el proceso?",
+           "¿Cuál es la ruta más rápida para concluir?", "estrategia para finalizar el juicio"),
+          (("camino*", 0.9), ("ruta*", 0.9), ("evento fin*", 1.0), ("llegar al fin*", 1.0), ("hasta el fin*", 0.9),
+           ("optim*", 0.6), ("trayect*", 0.8), ("recorrido", 0.6), ("cuanto falta*", 0.9), ("cuanto tardar*", 0.8),
+           ("cuando termin*", 0.8), ("cuando conclu*", 0.8), ("pasos faltan", 0.9), ("que falta", 0.7), ("faltan", 0.8), ("falta", 0.6),
+           ("hasta conclu*", 0.9), ("hasta termin*", 0.9), ("secuencia", 0.8), ("que termine", 0.9), ("que concluya", 0.9), ("estrategia", 0.6),
+           ("lo antes posible", 0.8), ("cerrar", 0.5), ("al final", 0.7), ("como llego", 0.8),
+           ("podria termin*", 1.0), ("podra termin*", 1.0), ("terminara", 1.0), ("concluira", 1.0), ("va a terminar", 1.0), ("concluir", 0.6), ("terminar", 0.6), ("finalizar", 0.6)),
+          fuentes=("Harness XAI", "Flujo BPMN", "Corpus"), run=_route),
+    Skill("siguiente", "harness", "Siguiente actuación", "La actuación mejor sustentada en este punto y sus alternativas.",
+          ("¿Qué actuación sigue?", "¿Qué debo hacer ahora?", "¿Qué me recomiendas?", "¿Qué procede después?"),
+          (("siguiente", 1.0), ("sigue", 0.9), ("proxim*", 0.9), ("recomiend*", 0.9), ("recomendac*", 0.9), ("que hago", 0.9),
+           ("que debo", 0.9), ("que corresponde", 0.9), ("que procede", 0.9), ("ahora", 0.3), ("sugier*", 0.9),
+           ("suger*", 0.9), ("que decision", 0.8), ("viene ahora", 0.9),
+           # «sigue abierta» es «todavía está abierta», no «qué sigue»
+           ("sigue abiert*", -1), ("sigue activ*", -1), ("sigue vigente", -1), ("sigue en", -1), ("sigue pendiente", -1)),
+          fuentes=("Harness XAI",), run=lambda c, q: _next(c)),
+    Skill("finales", "harness", "Cómo terminan causas similares",
+          "Cómo concluyeron otras causas del mismo procedimiento y cuánto duraron (cifras agregadas).",
+          ("¿Cómo suelen terminar causas como esta?", "¿Cuánto duran normalmente estos procesos?",
+           "¿Qué pasó en causas similares?", "¿Cuál es el final más probable?"),
+          (("como terminan", 1.0), ("como suelen", 0.9), ("suele*", 0.6), ("similar*", 0.8), ("parecid*", 0.8),
+           ("otras causas", 0.9), ("otros casos", 0.9), ("corpus", 0.8), ("estadistic*", 0.7), ("normalmente", 0.6),
+           ("cuanto duran", 0.9), ("cuanto tardan", 0.9), ("promedio", 0.8),
+           ("final mas probable", 1.0), ("probab*", 0.5), ("habitual*", 0.6)),
+          fuentes=("Corpus de causas",), run=lambda c, q: _endings(c)),
+    Skill("incumplimientos", "plazos", "Plazos incumplidos", "Términos fuera de plazo o con retraso en la causa.",
+          ("¿Qué plazos se incumplieron?", "¿Hay retrasos?", "¿Hay términos vencidos?", "¿Hubo demoras del juzgado?"),
+          (("incumpl*", 1.0), ("retras*", 1.0), ("atras*", 1.0), ("alerta*", 0.9), ("vencid*", 0.9), ("demor*", 1.0),
+           ("mora", 0.8), ("fuera de plazo", 1.0), ("se cumplieron", 1.0),
+           ("cumpli*", 0.8)), excluye_entidad="acto",
+          fuentes=("Razonador COGEP",), run=lambda c, q: _breaches(c)),
+    Skill("acto", "plazos", "Actuación concreta",
+          "Si consta, cuándo ocurrió, qué plazo tiene o qué es un acto procesal (sentencia, citación, apelación…).",
+          ("¿Cuándo fue la sentencia?", "¿Hubo apelación?", "¿Qué plazo hay para contestar la demanda?", "¿Se citó al demandado?"),
+          (("plazo*", 0.5), ("termino*", 0.5), ("cuando", 0.5), ("hubo", 0.5), ("consta", 0.5), ("que es", 0.5),
+           ("existe", 0.4), ("dias", 0.4), ("vence*", 0.4)), entidad="acto", requiere_entidad=True, peso_entidad=0.55,
+          fuentes=("Expediente SATJE", "Razonador COGEP"), run=lambda c, q: _act(c, q, q.act())),
+    Skill("plazos", "plazos", "Términos de la causa", "Términos del procedimiento evaluados en la causa (días hábiles).",
+          ("¿Qué plazos tiene la causa?", "Términos del procedimiento"),
+          (("plazo*", 0.8), ("termino*", 0.8), ("ya termino", -1), ("cuando termino", -1), ("termino el", -1), ("termino la", -1)),
+          excluye_entidad="acto", fuentes=("Razonador COGEP",), run=lambda c, q: _terms(c)),
+    Skill("salud", "plazos", "Salud del juicio", "Diagnóstico general de cumplimiento de términos.",
+          ("¿Cómo va el juicio?", "Diagnóstico de la causa"),
+          (("salud", 1.0), ("diagnostic*", 1.0), ("como va", 0.8), ("como esta", 0.6), ("evaluacion general", 1.0)),
+          fuentes=("Razonador COGEP",), run=lambda c, q: _health(c)),
+    Skill("partes", "expediente", "Partes", "Actor y demandado según los documentos.",
+          ("¿Quiénes son las partes?", "¿Quién es el demandado?"),
+          (("actor", 1.0), ("actora", 1.0), ("demandad*", 0.9), ("demandant*", 1.0), ("partes", 1.0), ("accionante*", 1.0),
+           ("quien demanda", 1.0), ("contra quien", 1.0), ("arrendatari*", 0.9), ("arrendador*", 0.9)),
+          excluye_entidad="acto",                     # «¿se citó al demandado?» pregunta por la citación
+          fuentes=("Documentos de la causa",), run=lambda c, q: _parties(c)),
+    Skill("juez", "expediente", "Judicatura", "Judicatura y usuarios que registraron actuaciones.",
+          ("¿Qué juzgado lleva la causa?", "¿Quién tramitó la causa?"),
+          (("juez", 0.9), ("jueza", 0.9), ("juzgador*", 1.0), ("juzgado", 1.0), ("tribunal", 1.0), ("quien lleva", 1.0), ("judicatura", 1.0), ("unidad judicial", 1.0),
+           ("quien tramit*", 1.0), ("secretari*", 0.9), ("responsable*", 0.8)),
+          fuentes=("Expediente SATJE",), run=lambda c, q: _court(c)),
+    Skill("estado", "expediente", "Estado y etapa", "Etapa alcanzada, si concluyó y la última actuación.",
+          ("¿En qué estado está la causa?", "¿Está activa?", "¿En qué etapa va?", "¿Ya terminó o concluyó el juicio?"),
+          (("estado", 1.0), ("activa", 1.0), ("activo", 1.0), ("conclu*", 0.6), ("finaliz*", 0.5), ("terminad*", 0.7),
+           ("etapa actual", 1.0), ("en que etapa", 1.0), ("ya termino", 1.0), ("termino el", 0.9),
+           ("ya conclu*", 1.0), ("ya finaliz*", 1.0), ("en que va", 1.0), ("donde esta", 1.0), ("abierta", 1.0), ("abierto", 1.0),
+           ("cerrada", 0.9), ("en tramite", 0.9), ("en que fase", 1.0), ("vigente", 0.9)),
+          fuentes=("Expediente SATJE", "Harness XAI"), run=lambda c, q: _status(c)),
+    Skill("procedimiento", "expediente", "Procedimiento", "Vía procesal y sus etapas.",
+          ("¿Qué procedimiento se sigue?", "¿Es sumario u ordinario?"),
+          (("procedimiento", 1.0), ("via procesal", 1.0), ("sumario", 1.0), ("ordinario", 1.0), ("monitorio", 1.0),
+           ("etapas", 0.9), ("tipo de proceso", 1.0)), fuentes=("Razonador COGEP",), run=lambda c, q: _procedure(c)),
+    Skill("historial", "expediente", "Historial", "Actuaciones en orden cronológico, la primera y la última.",
+          ("Historial de actuaciones", "¿Cuál fue la última actuación?", "¿Cuántas actuaciones hay?"),
+          (("historial", 1.0), ("actuaciones", 0.9), ("movimientos", 1.0), ("cronolog*", 1.0), ("providencias", 0.9),
+           ("cuantas", 0.7), ("ultim*", 0.7), ("primera", 0.7)), fuentes=("Expediente SATJE",), run=_history),
+    Skill("fechas", "expediente", "Fechas y duración", "Fecha de ingreso y tiempo transcurrido.",
+          ("¿Cuándo inició la causa?", "¿Cuánto tiempo lleva?"),
+          (("inicio", 0.9), ("inicia*", 0.9), ("inicio*", 0.9), ("ingres*", 1.0), ("empez*", 1.0), ("duracion", 0.8), ("dura", 0.7),
+           ("lleva", 0.8), ("cuanto tiempo", 0.8), ("antiguedad", 1.0), ("desde cuando", 1.0)), fuentes=("Expediente SATJE",), run=lambda c, q: _dates(c)),
+    Skill("cuantia", "expediente", "Cuantía", "Valores reclamados según la demanda.",
+          ("¿Cuál es la cuantía?", "¿Cuánto se reclama?"),
+          (("cuantia", 1.0), ("monto", 1.0), ("valor", 0.8), ("dinero", 0.9), ("cuanto reclama", 1.0), ("cuanto se reclama", 1.0),
+           ("canon", 0.9), ("renta", 0.8)), fuentes=("Demanda",), run=lambda c, q: _amount(c)),
+    Skill("materia", "expediente", "Materia y pretensión", "De qué trata la causa y qué se pide.",
+          ("¿De qué trata la causa?", "¿Qué se pide en la demanda?"),
+          (("materia", 1.0), ("trata", 1.0), ("asunto", 1.0), ("sobre que", 1.0), ("tipo de juicio", 1.0), ("pretension", 1.0),
+           ("pide", 0.8), ("reclama", 0.8), ("que pide", 1.0), ("que reclama", 1.0), ("que solicita", 1.0), ("hechos", 0.9)), fuentes=("Expediente SATJE", "Demanda"), run=lambda c, q: _subject(c)),
+    Skill("documentos", "expediente", "Documentos", "Archivos, páginas, OCR y vínculo con las actuaciones.",
+          ("¿Qué documentos tiene la causa?", "¿Cuántos PDF hay?"),
+          (("documento*", 1.0), ("pdf*", 1.0), ("archivos", 0.9), ("escritos", 0.9), ("anexos", 1.0), ("ocr", 1.0)),
+          fuentes=("Documentos de la causa",), run=lambda c, q: _documents(c)),
+    Skill("integridad", "integridad", "Integridad y blockchain",
+          "Comprueba ahora si el expediente cambió y si la evaluación anclada en Fabric coincide.",
+          ("¿Se verificó la integridad de la causa en la blockchain?", "¿Fue alterado el expediente?"),
+          (("blockchain", 1.0), ("integridad", 1.0), ("ledger", 1.0), ("hash", 1.0), ("alterad*", 1.0), ("cadena", 0.7),
+           ("fabric", 1.0), ("anclaj*", 1.0), ("anclad*", 1.0), ("manipul*", 1.0), ("huella", 0.9)),
+          fuentes=("Hyperledger Fabric",), run=lambda c, q: _integrity(c)),
+]
+
+REGISTRO = Registro(HUBS, SKILLS)
+SKILL = {s.id: s for s in SKILLS}

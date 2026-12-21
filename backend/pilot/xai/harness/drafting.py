@@ -381,7 +381,7 @@ def _body(template: str, option: dict, ctx: dict) -> tuple[str, str]:
     if template == "tramite":
         label = option["actividad"].capitalize()
         if fold(option["actividad"]).startswith(("razon", "sentar razon")):
-            return (f"RAZÓN: Siento como tal, señor Juez, que en esta fecha se cumple lo dispuesto en la providencia que "
+            return ("RAZÓN: Siento como tal, señor Juez, que en esta fecha se cumple lo dispuesto en la providencia que "
                     "antecede.- Lo certifico.-", "SECRETARIO(A)")
         return (f"Agréguese al proceso el escrito y los documentos que anteceden. En lo principal, atendiendo el estado de la "
                 f"causa, se dispone: {label.lower()}, conforme al artículo 65 del COGEP.- NOTIFÍQUESE.", "JUEZ(A)")

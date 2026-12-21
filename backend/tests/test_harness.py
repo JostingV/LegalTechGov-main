@@ -437,10 +437,13 @@ class CorpusPathsTest(unittest.TestCase):
 class GatewayTest(unittest.TestCase):
     def test_harness_routes_are_case_scoped(self):
         for method, path in (("GET", "/api/harness/causa"), ("GET", "/api/harness/documentos"),
-                             ("GET", "/api/harness/opciones"), ("POST", "/api/harness/ejecutar")):
+                             ("GET", "/api/harness/opciones"), ("POST", "/api/harness/ejecutar"),
+                             ("GET", "/api/harness/ruta-optima")):
             rule = regla_para(method, path)
             self.assertEqual((set(rule.roles), rule.causa), ({JUEZ}, "file"))
         self.assertEqual(set(regla_para("GET", "/api/harness/evaluacion").roles), {ADMIN})
+        skills = regla_para("GET", "/api/harness/skills")          # catálogo público del sistema, sin datos de causas
+        self.assertEqual((set(skills.roles), skills.causa), ({JUEZ, ADMIN}, ""))
 
 
 if __name__ == "__main__":

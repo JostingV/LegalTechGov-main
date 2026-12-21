@@ -14,14 +14,13 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 import xml.etree.ElementTree as ET
 import json, hashlib
-import os, re, ssl, urllib.request, datetime, time
+import functools, os, re, ssl, threading, urllib.request, time
 from pathlib import Path
-from uuid import uuid4
 import logging
 
 log = logging.getLogger("maltg")
 
-from integration import build_xai_envelope, file_sha256, sha256_hex
+from integration import build_xai_envelope, file_sha256
 from pilot import api as pilot_api
 from pilot.causas import sanitize_case, ordered_activities
 from pilot.workflow.mapping import match_activity
@@ -512,8 +511,18 @@ def _is_bpmn_file(path):
     except Exception:
         return False
 
-def list_workflow_files():
-    """List candidate BPMN workflow JSON files available in /workflow."""
+_WF_LIST: dict = {"t": -1e9, "v": None}
+
+
+def list_workflow_files(ttl=30.0):
+    """List candidate BPMN workflow JSON files available in /workflow (re-scanned at most every ttl seconds)."""
+    now = time.monotonic()
+    if _WF_LIST["v"] is None or now - _WF_LIST["t"] > ttl:
+        _WF_LIST.update(t=now, v=_scan_workflow_files())
+    return _WF_LIST["v"]
+
+
+def _scan_workflow_files():
     files = []
     if WF_DIR.exists():
         for p in sorted(WF_DIR.glob("*.json")):
@@ -1107,7 +1116,7 @@ def get_security_context(request: Request):
 #  "IA entrenada con el COGEP": razonamiento determinista y explicable
 #  sobre la ontología procesal (data/cogep_kb.json).
 # ═══════════════════════════════════════════════════════════════════
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta
 
 KB_PATH = DATA_DIR / "cogep_kb.json"
 
@@ -1138,10 +1147,25 @@ def load_feriados_doc():
     except Exception as e:
         return {"meta": {"error": str(e)}, "feriados": [], "suspensiones": []}
 
+_MTIMES: dict = {}
+
+
+def _mtime(path, ttl=30.0):
+    """Fecha de modificación de un archivo, consultada en disco como máximo cada ``ttl`` segundos
+    (en un volumen de Windows cada consulta cuesta milisegundos y se hace en cada cálculo)."""
+    now = time.monotonic()
+    hit = _MTIMES.get(str(path))
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    m = path.stat().st_mtime_ns if path.exists() else None
+    _MTIMES[str(path)] = (now, m)
+    return m
+
+
 def _feriados_set():
     """Set de fechas no computables (feriados + rangos de suspensión), cacheado por mtime."""
-    if not FERIADOS_PATH.exists(): return set()
-    m = FERIADOS_PATH.stat().st_mtime
+    m = _mtime(FERIADOS_PATH)
+    if m is None: return set()
     if _FERIADOS_CACHE["mtime"] == m: return _FERIADOS_CACHE["dias"]
     dias = set()
     doc = load_feriados_doc()
@@ -1164,8 +1188,19 @@ def business_days(d1: datetime, d2: datetime) -> int:
     feriados y suspensiones de término de /data/feriados_judiciales.json)."""
     if not d1 or not d2 or d2 <= d1: return 0
     fer = _feriados_set()
-    days, cur = 0, d1.date()
-    while cur < d2.date():
+    return _business_days_between(d1.date(), d2.date(), _FERIADOS_CACHE["mtime"]) if fer is _FERIADOS_CACHE["dias"] \
+        else _count_business_days(d1.date(), d2.date(), fer)
+
+
+@functools.lru_cache(maxsize=8192)
+def _business_days_between(a, b, version):
+    """Una sola cuenta por par de fechas y versión (fecha de modificación) del calendario de feriados."""
+    return _count_business_days(a, b, _FERIADOS_CACHE["dias"])
+
+
+def _count_business_days(a, b, fer):
+    days, cur = 0, a
+    while cur < b:
         cur += timedelta(days=1)
         if cur.weekday() < 5 and cur not in fer: days += 1
     return days
@@ -1457,13 +1492,40 @@ def _chat_load(file):
     data["label"] = label
     return data
 
+def _chat_integrity(file):
+    """Integridad de la causa para el chat: huella actual del expediente frente a la de su
+    última evaluación, y verificación de esa evaluación contra la raíz anclada en Fabric."""
+    from sqlalchemy import select
+    from pilot.blockchain import registro
+    from pilot.causas import CaseRepository
+    from pilot.db import evaluaciones, read_only
+    from pilot.errors import PilotError
+    from pilot.workflow import servicio
+    repo = CaseRepository()
+    with read_only() as conn:
+        causa = repo.find_by_legacy_file(conn, file)
+        if causa is None:
+            return None
+        try:
+            exp = servicio.verificar_expediente(conn, causa, repo)
+        except PilotError:
+            return {"evaluada": False}
+        registro_id = conn.execute(select(evaluaciones.c.registro_id)
+                                   .where(evaluaciones.c.id == exp["evaluation_id"])).scalar()
+        cadena = registro.verificar(conn, registro_id)
+        anclaje = registro.prueba(conn, registro_id) or {}
+    return {"evaluada": True, "expediente_integro": exp["verdict"] == "INTEGRO",
+            "actuaciones": exp["current_activity_count"], "estado_blockchain": cadena["estado"],
+            "bloque": anclaje.get("bloque")}
+
+
 def cogep_chat_answer(file, question):
     """Asistente COGEP determinista (pilot/cogep_chat.py): expediente, razonador, documentos, Harness XAI y COGEP."""
     from pilot import cogep_chat
     deps = cogep_chat.ChatDeps(
         load_case=_chat_load, reason=razonar_expediente, kb=load_kb,
         match_act=lambda kb, nombre, tipo: _match_acto(kb, nombre, tipo), business_days=business_days,
-        harness=_harness, harness_deps=_harness_deps, verify_ledger=verify_ledger)
+        harness=_harness, harness_deps=_harness_deps, verify_case=_chat_integrity)
     return cogep_chat.answer(deps, file, question)
 
 class ChatReq(BaseModel):
@@ -3200,7 +3262,7 @@ def get_cq():
     out = []
     for c in cqs:
         try: resp = _cq_resolver(kb, c.get("tipo"), c.get("params"))
-        except Exception as e: resp = None
+        except Exception: resp = None
         out.append({**c, "respuesta": resp, "responde": resp is not None and resp != []})
     return {"n": len(out), "responden": sum(1 for c in out if c["responde"]), "cqs": out,
             "contexto_adaptacion": _contexto_adaptacion("competency_questions")}
@@ -3518,7 +3580,7 @@ def _harness_workflow(code):
     path = _resolve_wf_path("")
     if path is None:
         return None
-    key = (code, path.stat().st_mtime_ns)
+    key = (code, _mtime(path))
     if key not in _HARNESS_WF:
         first = parse_workflow(path, 0)
         row = next((p["idx"] for p in first.get("processes", []) if str(p["codigo"]).split()[0] == str(code)), None)
@@ -3591,6 +3653,32 @@ def get_harness_opciones(file: str = "", modo: str = "validacion", corte: str = 
         return JSONResponse(status_code=400, content={"error": "indique la causa (file)"})
     return _harness_call(_harness.options, _harness_file(file), modo, corte or None, fecha or None,
                          limit=max(1, min(int(limite), 400)), ruta=ruta[:4000] or None)
+
+
+@app.get("/api/harness/ruta-optima", summary="Harness XAI · rutas al evento FIN (recomendada, rápida, corta) validadas paso a paso",
+         tags=["Harness XAI"])
+def get_harness_ruta_optima(file: str = ""):
+    if not _harness_file(file):
+        return JSONResponse(status_code=400, content={"error": "indique la causa (file)"})
+    return _harness_call(_harness.optimal_route, _harness_file(file))
+
+
+@app.get("/api/harness/skills", summary="Harness XAI · hubs y skills del asistente COGEP y cómo se enrutan las preguntas",
+         tags=["Harness XAI"])
+def get_harness_skills():
+    from pilot import cogep_chat
+    return cogep_chat.skills_catalog()
+
+
+def _harness_warm():
+    """Precarga en segundo plano el modelo y el corpus de cada flujo: la primera consulta deja de pagar ese costo."""
+    try:
+        log.info("Harness XAI precargado: %s", _harness.warm(_harness_deps()))
+    except Exception:
+        log.warning("no se pudo precargar el Harness XAI", exc_info=True)
+
+
+app.router.on_startup.append(lambda: threading.Thread(target=_harness_warm, name="harness-warm", daemon=True).start())
 
 
 @app.post("/api/harness/ejecutar", summary="Harness XAI · evalúa la opción del juez, redacta la providencia y la compara", tags=["Harness XAI"])
