@@ -53,6 +53,16 @@ WORKFLOW = {
 }
 
 
+# Variante con la ejecución completa y el evento FIN del BPMN.
+WF_FIN = {**WORKFLOW,
+          "nodes": WORKFLOW["nodes"] + [node("mand", "MANDAMIENTO DE EJECUCION", "g6", 5),
+                                        node("res", "RESOLUCION DE AUDIENCIA DE EJECUCION", "g6", 10),
+                                        {"id": "end1", "kind": "event", "eventType": "end", "label": "NO APLICA.- EVENTO FIN",
+                                         "x": 700, "y": 0, "w": 10, "h": 10}],
+          "flows": WORKFLOW["flows"] + [{"source": "inic", "target": "mand"}, {"source": "mand", "target": "res"},
+                                        {"source": "res", "target": "end1"}]}
+
+
 def paso(seq, fecha, nombre, node_id, tipo="AUTO DE SUSTANCIACION"):
     return {"seq": seq, "FechaProvidencia": f"{fecha} 10:00:00", "NombreProvidencia": nombre, "TipoProvidencia": tipo,
             "nodeId": node_id, "IdGrafoFlujoEstructura": f"141-{node_id}"}
@@ -294,6 +304,9 @@ class ServiceTest(unittest.TestCase):
     """Escenario completo con un expediente sintético en disco."""
 
     def setUp(self):
+        self._setup(WORKFLOW)
+
+    def _setup(self, workflow):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         (root / "01333202200577").mkdir()
@@ -304,7 +317,7 @@ class ServiceTest(unittest.TestCase):
         data = {"juicio": "01333202200577", "pasos": CASE}
         (root / "01333202200577.json").write_text(json.dumps(data), encoding="utf-8")
         kb = {"actos": [{"id": "act_ejecutoria", "nombre": "Ejecutoría", "keywords": ["EJECUTORIA"]}]}
-        self.deps = H.Deps(cases_dir=root, kb=kb, workflow_for=lambda code: WORKFLOW,
+        self.deps = H.Deps(cases_dir=root, kb=kb, workflow_for=lambda code: workflow,
                            load_case=lambda f: json.loads((root / f).read_text(encoding="utf-8")),
                            list_cases=lambda: ["01333202200577.json"], business_days=bdays,
                            match_activity=match_activity, today=lambda: date(2022, 9, 1))
@@ -334,6 +347,92 @@ class ServiceTest(unittest.TestCase):
             H.options(self.deps, "01333202200577.json", "validacion", "1.6")
         with self.assertRaises(H.HarnessError):
             H.run(self.deps, "01333202200577.json", "validacion", "conv", "1.4")
+
+
+class RouteToEndTest(unittest.TestCase):
+    """Continuación especulativa: el juez elige actuaciones hasta el evento FIN."""
+
+    setUp = lambda self: ServiceTest._setup(self, WF_FIN)
+    tearDown = ServiceTest.tearDown
+    F = "01333202200577.json"
+
+    def test_end_reachability(self):
+        model = ProcessModel(WF_FIN)
+        self.assertEqual(model.ends_from("res"), ["end1"])
+        self.assertEqual(model.ends_from("inic"), [])
+
+    def test_route_until_end_and_closing_order(self):
+        first = H.options(self.deps, self.F, "continuacion")
+        self.assertFalse(first["fin_disponible"])
+        self.assertEqual(first["ruta"], [])
+        one = H.options(self.deps, self.F, "continuacion", ruta="inic")
+        self.assertEqual([r["nodeId"] for r in one["ruta"]], ["inic"])
+        self.assertTrue(one["antecedentes"][-1]["hipotetica"])               # la actuación especulada queda marcada
+        self.assertIn("días hábiles", one["supuesto_ruta"])
+        self.assertFalse(one["fin_disponible"])
+        two = H.options(self.deps, self.F, "continuacion", ruta="inic,mand,res")
+        self.assertTrue(two["fin_disponible"])
+        end = next(o for o in two["opciones"] + two["resto"] if o["grupo"] == "fin")
+        self.assertEqual(end["nodeId"], "end1")
+        res = H.run(self.deps, self.F, "continuacion", "end1", ruta="inic,mand,res")
+        self.assertEqual(res["conclusion"]["actividad"], "RESOLUCION DE AUDIENCIA DE EJECUCION")
+        self.assertTrue(res["conclusion"]["tipo"])
+        texto = res["providencia"]["texto"]
+        self.assertIn("DECLARA CONCLUIDO EL PROCESO", texto)
+        self.assertIn("Resolución de audiencia de ejecución", texto)
+        self.assertEqual(len(res["ruta"]), 3)
+        self.assertIsNone(res["referencia_real"])                             # no existe cierre real con qué comparar
+        self.assertEqual(res["metrica"]["tipo"], "confianza")                 # corpus de una sola causa: sin trayectorias
+        self.assertGreater(res["confianza"]["confianza"], 0)
+        self.assertLessEqual(res["confianza"]["confianza"], 1)
+        again = H.run(self.deps, self.F, "continuacion", "end1", ruta="inic,mand,res")   # determinista, también desde caché
+        self.assertEqual(again["trazabilidad"]["resultado_hash"], res["trazabilidad"]["resultado_hash"])
+
+    def test_route_errors(self):
+        with self.assertRaises(H.HarnessError):
+            H.options(self.deps, self.F, "validacion", "1.4", ruta="ejec")          # solo en continuación
+        with self.assertRaises(H.HarnessError):
+            H.options(self.deps, self.F, "continuacion", ruta="nada")             # actuación no disponible
+        with self.assertRaises(H.HarnessError):
+            H.options(self.deps, self.F, "continuacion", ruta="inic,mand,res,end1,inic")   # nada después del FIN
+        with self.assertRaises(H.HarnessError):
+            H.options(self.deps, self.F, "continuacion", ruta=",".join(["inic"] * (H.MAX_ROUTE + 1)))
+
+    def test_route_rejects_blocked_step(self):
+        opts = H.options(self.deps, self.F, "continuacion", limit=400)
+        blocked = next((o for o in opts["opciones"] if o["procede"] is False), None)
+        self.assertIsNotNone(blocked)
+        with self.assertRaises(H.HarnessError) as err:
+            H.options(self.deps, self.F, "continuacion", ruta=blocked["nodeId"])
+        self.assertIn("bloqueado", str(err.exception))
+
+
+class CorpusPathsTest(unittest.TestCase):
+    def test_trajectory_transitions_and_endings(self):
+        model = ProcessModel(WF_FIN)
+        mine = model.trace([paso(1, "2022-04-25", "RAZON DE EJECUTORIA", "ejec", "RAZON")])
+        other = model.trace([paso(1, "2022-04-25", "RAZON DE EJECUTORIA", "ejec", "RAZON"),
+                             paso(2, "2022-05-02", "INICIO DE EJECUCION", "inic"),
+                             paso(3, "2022-06-01", "RESOLUCION DE AUDIENCIA DE EJECUCION", "res", "RESOLUCION")])
+        corpus = Corpus.build([("mia.json", mine), ("otra.json", other)], model)
+        fam_res = other[2].family["id"]
+        self.assertEqual(corpus.ending_support(fam_res, "mia")["causas"], 1)     # misma causa con o sin «.json»
+        self.assertEqual(corpus.ending_support(fam_res, "otra")["causas"], 0)
+        start = model.find_stage("1.5")
+        full = corpus.trajectory_similarity(start, [other[1].family["id"], fam_res, "fin"], "mia.json")
+        self.assertEqual((full["similitud"], full["causas_comparadas"]), (1.0, 1))
+        partial = corpus.trajectory_similarity(start, [other[1].family["id"]], "mia.json")
+        self.assertEqual(partial["similitud"], 1.0)                              # ruta parcial: cómo empezó
+        self.assertIsNone(corpus.trajectory_similarity(start, ["fin"], "otra.json"))
+        sup = corpus.support(2, "RESOLUCION DE AUDIENCIA DE EJECUCION", fam_res, "mia.json", previous=other[1].family["id"])
+        self.assertEqual((sup["causas_tras"], sup["siguieron_igual"]), (1, 1))
+
+    def test_cross_case_compare_skips_facts(self):
+        text = "VISTOS: se declara concluido el proceso y se dispone su archivo definitivo.- Notifíquese."
+        res = compare(text, text, family="fin", real_family="fin", real_date=None, draft_date=None,
+                      ctx=DraftAndCompareTest.CTX, cross_case=True)
+        self.assertIsNone(res["componentes"].get("hechos"))
+        self.assertAlmostEqual(res["efectividad"], 1.0, places=3)
 
 
 class GatewayTest(unittest.TestCase):

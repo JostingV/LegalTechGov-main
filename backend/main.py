@@ -3955,21 +3955,23 @@ def get_harness_documentos(file: str = "", ocr: int = 1):
 
 
 @app.get("/api/harness/opciones", summary="Harness XAI · opciones ordenadas y explicadas en el punto de decisión", tags=["Harness XAI"])
-def get_harness_opciones(file: str = "", modo: str = "validacion", corte: str = "", fecha: str = "", limite: int = 15):
+def get_harness_opciones(file: str = "", modo: str = "validacion", corte: str = "", fecha: str = "", limite: int = 15,
+                         ruta: str = ""):
+    """ruta: nodos BPMN ya elegidos por el juez en continuación (separados por coma), hasta un evento FIN."""
     if not _harness_file(file):
         return JSONResponse(status_code=400, content={"error": "indique la causa (file)"})
     return _harness_call(_harness.options, _harness_file(file), modo, corte or None, fecha or None,
-                         limit=max(1, min(int(limite), 200)))
+                         limit=max(1, min(int(limite), 400)), ruta=ruta[:4000] or None)
 
 
 @app.post("/api/harness/ejecutar", summary="Harness XAI · evalúa la opción del juez, redacta la providencia y la compara", tags=["Harness XAI"])
 def post_harness_ejecutar(request: Request, file: str = "", modo: str = "validacion", opcion: str = "",
-                          corte: str = "", fecha: str = "", ocr: int = 0):
+                          corte: str = "", fecha: str = "", ocr: int = 0, ruta: str = ""):
     if not _harness_file(file) or not opcion:
         return JSONResponse(status_code=400, content={"error": "indique la causa (file) y la opción (opcion)"})
     actor = getattr(principal_of(request), "subject", "") or "harness"
     return _harness_call(_harness.run, _harness_file(file), modo, opcion, corte or None, fecha or None,
-                         ocr=bool(ocr), actor=actor)
+                         ocr=bool(ocr), actor=actor, ruta=ruta[:4000] or None)
 
 
 @app.get("/api/harness/evaluacion", summary="Harness XAI · validación en lote (cada corte de cada causa)", tags=["Harness XAI"])

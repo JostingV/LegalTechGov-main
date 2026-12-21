@@ -10,6 +10,9 @@ no cita artículos) se excluye y los pesos restantes se renormalizan:
 * estructura (0,10)  — secciones comunes (vistos, considerandos, razón, disposición, cierre).
 La distancia en días hábiles entre la fecha del borrador y la real se informa aparte (no pondera):
 en el modo validación la fecha de la decisión es, por diseño, la de la actuación real.
+
+Con «cross_case» la referencia es una providencia real de otra causa (efectividad frente al corpus):
+los hechos son de otra causa y ese componente se excluye.
 """
 
 from __future__ import annotations
@@ -45,8 +48,8 @@ def cosine(a: list[str], b: list[str]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
-def rouge_l(a: list[str], b: list[str]) -> float:
-    a, b = a[:MAX_LCS_TOKENS], b[:MAX_LCS_TOKENS]
+def rouge_l(a: list[str], b: list[str], limit: int = MAX_LCS_TOKENS) -> float:
+    a, b = a[:limit], b[:limit]
     if not a or not b:
         return 0.0
     prev = [0] * (len(b) + 1)
@@ -89,9 +92,10 @@ def _facts(real_text: str, ctx: dict) -> dict[str, str]:
 
 
 def compare(generated: str, real: str, *, family: str, real_family: str, real_date: str | None, draft_date: str | None,
-            ctx: dict, business_days: Callable[[datetime, datetime], int] | None = None, index=None) -> dict:
+            ctx: dict, business_days: Callable[[datetime, datetime], int] | None = None, index=None,
+            cross_case: bool = False, lcs_tokens: int = MAX_LCS_TOKENS) -> dict:
     tg, tr = tokens(generated), tokens(real)
-    cos, rl = cosine(tg, tr), rouge_l(tg, tr)
+    cos, rl = cosine(tg, tr), rouge_l(tg, tr, lcs_tokens)
     comp: dict[str, float | None] = {}
     detail: dict[str, object] = {}
 
@@ -122,7 +126,7 @@ def compare(generated: str, real: str, *, family: str, real_family: str, real_da
                            "faltantes": sorted(art_r - art_g), "adicionales": sorted(art_g - art_r),
                            **({} if art_r else {"nota": "El documento real no cita artículos: componente excluido."})}
 
-    facts = _facts(real, ctx)
+    facts = {} if cross_case else _facts(real, ctx)
     gfold = re.sub(r"[\W\u00ad]", " ", fold(generated))
     present = {k: v for k, v in facts.items() if re.sub(r"[\W\u00ad]", " ", fold(v)) in gfold
                or re.sub(r"\W", "", fold(v)) in re.sub(r"\W", "", gfold)}
@@ -137,7 +141,8 @@ def compare(generated: str, real: str, *, family: str, real_family: str, real_da
     else:
         comp["hechos"] = None
     detail["hechos"] = {"del_documento_real": sorted(facts), "presentes": sorted(present),
-                        "faltantes": sorted(set(facts) - set(present))}
+                        "faltantes": sorted(set(facts) - set(present)),
+                        **({"nota": "Referencia de otra causa: los hechos no son comparables."} if cross_case else {})}
 
     sec_g, sec_r = set(sections(generated)), set(sections(real))
     comp["estructura"] = round(len(sec_g & sec_r) / len(sec_g | sec_r), 4) if (sec_g or sec_r) else None

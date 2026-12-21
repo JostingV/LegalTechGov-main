@@ -210,11 +210,69 @@ def _acta_resumen(ctx: dict) -> str:
     ])
 
 
+# Cómo concluyó el proceso, según la actuación que conecta con el evento FIN del BPMN.
+CONCLUSIONES = {
+    "conclusion_ejecucion": "Ejecución cumplida", "remate": "Ejecución cumplida con remate y adjudicación",
+    "audiencia_ejecucion": "Ejecución resuelta en audiencia", "pago": "Pago o extinción de la obligación",
+    "sentencia_negar": "Sentencia que niega la demanda", "sentencia": "Sentencia",
+    "conciliacion": "Conciliación aprobada", "transaccion": "Transacción", "allanamiento": "Allanamiento",
+    "desistimiento": "Desistimiento", "retiro": "Retiro de la demanda", "mediacion": "Acuerdo de mediación",
+    "abandono_245": "Abandono del proceso", "abandono_87": "Abandono por inasistencia de la parte actora",
+    "inadmision": "Inadmisión de la demanda", "archivo_no_completar": "Archivo por no completar la demanda",
+}
+EXECUTION_ENDINGS = {"conclusion_ejecucion", "remate", "audiencia_ejecucion", "pago"}
+
+
+def conclusion_type(family: str | None, label: str | None) -> str:
+    return CONCLUSIONES.get(family or "") or nice_label(label or "Conclusión del proceso")
+
+
+def nice_label(label: str) -> str:
+    """Nombre de actividad en minúsculas de oración y con las tildes más frecuentes («Resolución de…»)."""
+    t = (label or "").strip().lower()
+    t = re.sub(r"cion\b", "ción", t)
+    for a, b in (("unica", "única"), ("razon", "razón"), ("peticion", "petición"), ("avaluo", "avalúo"),
+                 ("tramite", "trámite"), ("envio", "envío"), ("dia ", "día ")):
+        t = re.sub(rf"\b{a}", b, t)
+    return t[:1].upper() + t[1:]
+
+
+def _cierre(ctx: dict) -> str:
+    """Auto que declara concluido el proceso y ordena su archivo (evento FIN del flujo)."""
+    c = ctx.get("conclusion") or {}
+    fam = c.get("familia") or ""
+    act = nice_label(c.get("actividad") or "la última actuación")
+    when = f" de {fecha_larga(c['fecha'], weekday=False)}" if c.get("fecha") else ""
+    if fam in EXECUTION_ENDINGS:
+        extra = (", con la cual se verificó el cumplimiento de lo dispuesto en la sentencia ejecutoriada, sin que existan "
+                 "valores ni diligencias de ejecución pendientes")
+    elif fam in ("sentencia_negar", "sentencia"):
+        eje = ctx.get("ejecutoria") or {}
+        extra = (f", y la sentencia se encuentra ejecutoriada desde el {fecha_larga(eje['fecha'], weekday=False)}"
+                 if eje.get("fecha") and eje["fecha"] >= (c.get("fecha") or "") else
+                 ", sin que se haya interpuesto recurso alguno dentro del término previsto en el artículo 257 del COGEP")
+    elif fam == "conciliacion":
+        extra = ("; el acuerdo aprobado puso fin al litigio y constituye título de ejecución "
+                 "(artículos 233, 234 y 363 del COGEP)")
+    else:
+        arts = [a.replace("Art. ", "") for a in (c.get("articulos") or [])]
+        extra = (f", conforme a lo previsto en {'los artículos' if len(arts) > 1 else 'el artículo'} "
+                 f"{', '.join(arts)} del COGEP" if arts else "")
+    return ("VISTOS: Revisado el expediente, se constata que la causa concluyó mediante la actuación "
+            f"«{act}»{when}{extra}. Por cuanto no existen diligencias pendientes de cumplimiento ni recursos por "
+            "resolver, se DECLARA CONCLUIDO EL PROCESO y se dispone su ARCHIVO DEFINITIVO, previas las anotaciones "
+            "correspondientes en el sistema informático y en los libros de la Unidad Judicial. Devuélvanse a las partes "
+            "que lo soliciten los documentos originales aparejados, dejando copias certificadas en autos.- "
+            "NOTIFÍQUESE Y CÚMPLASE.")
+
+
 def _body(template: str, option: dict, ctx: dict) -> tuple[str, str]:
     """(cuerpo, firma)."""
     q = ctx.get("citas", {})
     final = ctx.get("final") or {}
     res = _resolution_word(final)
+    if template == "cierre":
+        return _cierre(ctx), "JUEZ(A)"
     if template == "razon_ejecutoria":
         # La razón secretarial certifica un hecho; su fundamento (Arts. 99 y 257) va en la explicación, no en el texto.
         return (f"RAZÓN: Siento como tal, señor Juez, que la {res} dictada en la presente causa el "

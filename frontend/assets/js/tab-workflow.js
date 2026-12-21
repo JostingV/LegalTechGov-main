@@ -107,15 +107,17 @@ function renderWorkflow(wf){
   });
 
   // ── Nodes ──
-  const seqByNode = (wfState.causa&&wfState.causa.seqByNode) || {};
+  const hxOn = typeof hxActive==='function' && hxActive();   // Harness XAI: punto de decisión
+  const seqByNode = hxOn ? hxSeqByNode() : ((wfState.causa&&wfState.causa.seqByNode) || {});
   const seqBadge = (n)=>{
     if(!hlActive || !HL.has(n.id)) return '';
     const arr=seqByNode[n.id]||[];
     if(!arr.length) return '';
     const txt = arr.length<=3 ? arr.join('·') : (arr[0]+'…'+arr[arr.length-1]);
     const w = 18 + txt.length*8.5;
+    const bg = hxOn && hxIsHyp(n.id) ? hxHypColor() : '#000';
     return `<g>
-      <rect x="${(n.x-8).toFixed(1)}" y="${(n.y-12).toFixed(1)}" width="${w.toFixed(1)}" height="24" rx="12" fill="#000"/>
+      <rect x="${(n.x-8).toFixed(1)}" y="${(n.y-12).toFixed(1)}" width="${w.toFixed(1)}" height="24" rx="12" fill="${bg}"/>
       <text x="${(n.x-8+w/2).toFixed(1)}" y="${(n.y+4).toFixed(1)}" text-anchor="middle" font-family="${FMONO}" font-size="13" font-weight="700" fill="#fff">${wfEsc(txt)}</text>
     </g>`;
   };
@@ -123,7 +125,7 @@ function renderWorkflow(wf){
   const nodeAlerts = (wfState.salud && wfState.salud.node_alerts) || {};
   const alertBadge = (n)=>{
     const al = nodeAlerts[n.id];
-    if(!al) return '';
+    if(!al || (hxOn && !(HL && HL.has(n.id)))) return '';   // no revelar actuaciones ocultas por el corte
     const c = SALUD_COL[al.estado]||'#64748b';
     const cx = n.x + n.w, cy = n.y;
     const txt = al.estado==='CUMPLE' ? '✓' : (al.estado==='ALERTA'?'!':'+'+al.exceso+'d');
@@ -139,36 +141,45 @@ function renderWorkflow(wf){
 
   wf.nodes.forEach(n=>{
     const hit = hlActive && HL.has(n.id);
-    const dim = hlActive && !hit ? 0.30 : 1;   // fade non-traversed nodes
-    const clickable = hit ? ' wf-hit' : '';
+    const ho = hxOn ? hxOptionOf(n.id) : null;   // opción elegible del Harness XAI
+    const dim = ho ? 1 : (hxOn ? (hit ? 1 : 0.22) : (hlActive && !hit ? 0.30 : 1));   // fade non-traversed nodes
+    const clickable = (hit || ho) ? ' wf-hit' : '';
     if(n.kind==='event'){
       const isStart = (n.eventType||'').toLowerCase()==='start';
-      const col = isStart? GREEN:ROSE;
+      const col = ho ? hxColor(ho) : (isStart? GREEN:ROSE);
       const cx=n.x+n.w/2, cy=n.y+n.h/2, r=Math.min(n.w,n.h)/2;
-      nodes += `<g class="wf-node${clickable}" data-id="${n.id}" opacity="${dim}">
-        <circle cx="${cx}" cy="${cy}" r="${r}" fill="${hit?'#000':col}" fill-opacity="${hit?0.10:0.16}"
-                stroke="${hit?'#000':col}" stroke-width="${hit?6:(isStart?3:4)}"/>
+      // En el harness el FIN siempre se puede abrir: si no está disponible, explica qué falta.
+      const endHx = hxOn && !isStart;
+      const evDim = endHx && !ho ? 0.55 : dim;
+      nodes += `<g class="wf-node${clickable}${ho?' hx-opt-node':''}" data-id="${n.id}" opacity="${evDim}"${endHx?' style="cursor:pointer"':''}>
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="${hit?'#000':col}" fill-opacity="${hit?0.10:(ho?0.22:0.16)}"
+                stroke="${hit?'#000':col}" stroke-width="${hit?6:(ho?7:(isStart?3:4))}"${ho&&ho.procede===false?' stroke-dasharray="9 6"':''}/>
         <text x="${cx}" y="${cy+5}" text-anchor="middle" font-family="${FUI}"
               font-size="15" font-weight="700" fill="${hit?'#000':col}">${isStart?'INICIO':'FIN'}</text>
         ${seqBadge(n)}
         ${alertBadge(n)}
+        ${ho ? hxNodeBadge(n, ho, FMONO) : ''}
       </g>`;
     } else {
-      const col = stageColor[n.stage] || CYAN;
+      const hyp = hxOn && !ho && hxIsHyp(n.id);       // actuación especulada en la ruta
+      const col = ho ? hxColor(ho) : hyp ? hxHypColor() : (stageColor[n.stage] || CYAN);
       const lines = wfWrap(n.label, 20, 4);
       const lh=17;
       const startY = n.y + n.h/2 - ((lines.length-1)*lh)/2;
-      const txtFill = hit ? '#000' : C.t1;
+      const txtFill = hit && !(hxOn && hxIsHyp(n.id)) ? '#000' : C.t1;
       const tspans = lines.map((ln,i)=>
         `<text x="${n.x+n.w/2}" y="${(startY+i*lh+5).toFixed(1)}" text-anchor="middle"
                font-family="${FUI}" font-size="15" font-weight="${hit?700:400}" fill="${txtFill}">${wfEsc(ln)}</text>`).join('');
-      nodes += `<g class="wf-node${clickable}" data-id="${n.id}" opacity="${dim}" style="cursor:pointer">
+      const dash = ho && ho.procede===false ? ' stroke-dasharray="9 6"' : '';
+      const ink = hit && !hyp;
+      nodes += `<g class="wf-node${clickable}${ho?' hx-opt-node':''}" data-id="${n.id}" opacity="${dim}" style="cursor:pointer">
         <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="12"
-              fill="${hit?'#111':C.node}" fill-opacity="${hit?0.08:1}" stroke="${hit?'#000':col}" stroke-width="${hit?5:2.5}"/>
-        <rect x="${n.x}" y="${n.y}" width="6" height="${n.h}" rx="3" fill="${hit?'#000':col}"/>
+              fill="${ink?'#111':((ho||hyp)?col:C.node)}" fill-opacity="${ink?0.08:(hyp?0.16:(ho?0.10:1))}" stroke="${ink?'#000':col}" stroke-width="${ink?5:(hyp?5:(ho?4:2.5))}"${hyp?' stroke-dasharray="14 6"':dash}/>
+        <rect x="${n.x}" y="${n.y}" width="6" height="${n.h}" rx="3" fill="${ink?'#000':col}"/>
         ${tspans}
         ${seqBadge(n)}
         ${alertBadge(n)}
+        ${ho ? hxNodeBadge(n, ho, FMONO) : ''}
       </g>`;
     }
   });
@@ -207,9 +218,7 @@ function renderWorkflow(wf){
   // legend
   const leg=document.getElementById('wf-legend');
   if(leg){
-    let h = '<span><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#10e98c" stroke-width="2"/></svg>Evento inicio</span>'
-          + '<span><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="#ff4d6d" stroke-width="3"/></svg>Evento fin</span>'
-          + '<span><span style="color:var(--gold)">⏱</span>Días estimados</span>';
+    let h = '';
     (wf.stages||[]).forEach(g=>{
       const c=stageColor[g.id];
       h+=`<span><span class="wf-legend__swatch" style="background:${c}"></span>${wfEsc(g.numero||'')} ${wfEsc((g.label||'').replace(/^[\d.]+\s*/,''))}</span>`;
@@ -236,6 +245,7 @@ function wfApplyData(wf){
   pendingWf = wf;
   // changing the diagram invalidates any causa overlay
   wfState.highlight=null;
+  if(typeof hxReset==='function') hxReset();
   const csel=document.getElementById('wf-causa'); if(csel) csel.value='';
   setTxt('wf-causa-info','');
   setTxt('wf-proc-name', wf.codigo ? `${wf.codigo} · ${wf.nombre}` : (wf.nombre||''));
@@ -255,11 +265,6 @@ function wfApplyData(wf){
       psel.style.display='none'; if(plbl) plbl.style.display='none';
     }
   }
-  const st = wf.stats||{};
-  setTxt('wf-k-act',   st.activities ?? '—');
-  setTxt('wf-k-flow',  st.flows ?? '—');
-  setTxt('wf-k-stage', st.stages ?? '—');
-  setTxt('wf-k-ev',    st.events ?? '—');
   renderWorkflow(wf);
   setTimeout(()=>{ renderWorkflow(wf); wfFit(); }, 50);
 }
@@ -341,7 +346,8 @@ function wfBindNodeTips(){
     const id=g.getAttribute('data-id');
     const n=(wfState.data.nodes||[]).find(x=>x.id===id);
     if(!n) return;
-    const hasActs=Array.isArray(acts[id]) && acts[id].length>0;
+    const hxOn = typeof hxActive==='function' && hxActive();
+    const hasActs=Array.isArray(acts[id]) && acts[id].length>0 && (!hxOn || hxIsAntecedent(id));
     g.addEventListener('mousemove',ev=>{
       const r=wrap.getBoundingClientRect();
       tip.style.display='block';
@@ -350,7 +356,10 @@ function wfBindNodeTips(){
       const st=(wfState.data.stages||[]).find(s=>s.id===n.stage);
       let html=`<div class="wf-tip__title">${wfEsc(n.label)}</div>`+
         `<div>${n.kind==='event'?'Evento':'Actividad'}${st?' · '+wfEsc(st.label):''}</div>`;
-      if(hasActs){
+      const hxEnd = hxOn && n.kind==='event' && (n.eventType||'').toLowerCase()==='end';
+      if(hxOn && (n.kind!=='event' || hxEnd)){
+        html+=hxTipHtml(id, hasActs);
+      } else if(hasActs){
         const ps=acts[id];
         html+=`<span class="wf-tip__step">Recorrido: paso ${ps.map(p=>p.seq).join(', ')}</span>`+
               `<div style="color:var(--cyan);margin-top:6px">▸ Clic para ver el detalle</div>`;
@@ -358,7 +367,13 @@ function wfBindNodeTips(){
       tip.innerHTML=html;
     });
     g.addEventListener('mouseleave',()=>{ tip.style.display='none'; });
-    if(hasActs){
+    const hxEnd = hxOn && n.kind==='event' && (n.eventType||'').toLowerCase()==='end';
+    if(hxOn && (n.kind!=='event' || hxEnd)){
+      // Harness XAI: antecedente → detalle; opción → justificación y efectividad; resto → por qué no está disponible
+      g.style.cursor='pointer';
+      g.addEventListener('click',(ev)=>{ ev.stopPropagation(); tip.style.display='none';
+        hxOpenNode(id, hasActs); });
+    } else if(hasActs){
       g.style.cursor='pointer';
       g.addEventListener('click',(ev)=>{ ev.stopPropagation(); tip.style.display='none'; wfOpenActivity(id); });
     }
@@ -371,7 +386,7 @@ const WF_TILDES = { RAZON:'razón', UNICA:'única', UNICO:'único', ENVIO:'enví
   TELEMATICA:'telemática', TELEMATICO:'telemático', DIAS:'días', DIA:'día', MAS:'más', PRACTICA:'práctica',
   ULTIMA:'última', ULTIMO:'último', NUMERO:'número', TECNICO:'técnico', TECNICA:'técnica', AUTOMATICO:'automático',
   AUTOMATICA:'automática', INTERES:'interés', CEDULA:'cédula', PAGINA:'página', GENERICO:'genérico', GENERICA:'genérica',
-  JURIDICO:'jurídico', JURIDICA:'jurídica', PUBLICO:'público', PUBLICA:'pública', PERIODO:'período' };
+  JURIDICO:'jurídico', JURIDICA:'jurídica', PUBLICO:'público', PUBLICA:'pública', PERIODO:'período', AVALUO:'avalúo', DEPOSITO:'depósito', CREDITO:'crédito' };
 const WF_SIGLAS = new Set(['COGEP','COFJ','CRE','SATJE','IESS','CNJ','RUC','PDF','IA','XAI']);
 function wfWord(w){
   const up=w.toUpperCase();
@@ -405,8 +420,10 @@ const WF_VEREDICTO={ CUMPLE:'A tiempo', ALERTA:'Retraso leve', INCUMPLE:'Fuera d
 
 function wfOpenActivity(nodeId){
   const causa=wfState.causa; if(!causa) return;
-  const ps=(causa.actsByNode||{})[nodeId]||[];
+  const hxOn = typeof hxActive==='function' && hxActive();
+  const ps=((causa.actsByNode||{})[nodeId]||[]).filter(p=>!hxOn || hxSeqVisible(p.seq));   // nada posterior al corte
   if(!ps.length) return;
+  const box0=document.querySelector('#wf-modal .wf-modal__box'); if(box0) box0.classList.remove('is-wide');
   const node=(wfState.data.nodes||[]).find(x=>x.id===nodeId)||{};
   const modal=document.getElementById('wf-modal'), body=document.getElementById('wf-modal-body'),
         title=document.getElementById('wf-modal-title'), sub=document.getElementById('wf-modal-sub');
@@ -607,9 +624,11 @@ function wfRerenderKeepView(){
 
 async function wfLoadCausa(file){
   const info=document.getElementById('wf-causa-info');
+  if(typeof hxReset==='function') hxReset();   // el punto de decisión era de la causa anterior
   if(!file){
     wfState.highlight=null; wfState.causa=null; wfState.salud=null;
-    ['wf-salud-panel','wf-tech-strip','pilot-panel','hx-panel'].forEach(id=>{ const e=document.getElementById(id); if(e) e.style.display='none'; });
+    const cp=document.getElementById('wf-case-panel'); if(cp) cp.hidden=true;
+    if(typeof window.harnessOnCase==='function') window.harnessOnCase(null);
     if(info) info.textContent=''; wfRerenderKeepView(); return;
   }
   try{
@@ -628,176 +647,95 @@ async function wfLoadCausa(file){
     });
     wfState.highlight=new Set(Object.keys(seqByNode));
     wfState.causa={ juicio:d.juicio, file, label:d.label||'', seqByNode, actsByNode, pasosSeq, totalPasos:pasos.length };
-    if(info) info.textContent = `● ${d.label||('Causa '+(d.juicio||''))} — ${wfState.highlight.size} actividades en el flujo · ${pasos.length} pasos · clic en un nodo resaltado para ver el detalle`;
+    if(info) info.textContent = `${d.label||('Causa '+(d.juicio||''))} · ${pasos.length} actuaciones en ${wfState.highlight.size} actividades del flujo`;
     if(typeof wfChat!=='undefined' && wfChat.open) wfChatSync();
 
-    // ── Razonador + Open Data + identidad (en paralelo) ──
     wfState.salud=null;
-    try{
-      const [rj, ro, rz] = await Promise.all([
-        fetch('/api/cogep/juicio?file='+encodeURIComponent(file)+'&_='+Date.now()),
-        fetch('/api/opendata?file='+encodeURIComponent(file)+'&_='+Date.now()),
-        fetch('/api/security/context?_='+Date.now()),
-      ]);
-      const j=await rj.json(), o=await ro.json(), z=await rz.json();
-      if(!j.error) wfState.salud=j;
-      renderSaludPanel(j.error?null:j);
-      renderTechStrip(j.error?null:j, o.error?null:o, file, z);
-    }catch(e){ console.warn('razonador COGEP no disponible', e); }
-
     wfRerenderKeepView();
-    if(typeof window.pilotOnCase==='function') window.pilotOnCase(file);
+    wfCasePanel(file);
     if(typeof window.harnessOnCase==='function') window.harnessOnCase(file);
+    if(typeof window.pilotOnCase==='function') window.pilotOnCase(file);
+    // El razonador de plazos tarda: se pinta cuando responde, sin bloquear el diagrama ni el harness.
+    fetch('/api/cogep/juicio?file='+encodeURIComponent(file)+'&_='+Date.now()).then(r=>r.json()).then(j=>{
+      if(!wfState.causa || wfState.causa.file!==file) return;
+      wfState.salud = j.error ? null : j;
+      renderSaludPanel(wfState.salud);
+      wfRerenderKeepView();
+    }).catch(e=>{ console.warn('razonador COGEP no disponible', e); renderSaludPanel(null, true); });
   }catch(e){ console.error('wfLoadCausa', e); if(info) info.textContent='Error cargando la causa.'; }
 }
 
 // ════════════════════════════════════════════════════════════════════
-//  SALUD DEL JUICIO + TECNOLOGÍAS INTEGRADAS (módulo 06)
+//  ANÁLISIS DE LA CAUSA: plazos (razonador COGEP) e integridad
 // ════════════════════════════════════════════════════════════════════
 
-function renderSaludPanel(j){
-  const panel=document.getElementById('wf-salud-panel');
-  if(!panel) return;
-  if(!j){ panel.style.display='none'; return; }
-  panel.style.display='block';
-  wfPopulateActos();
+function wfCaseTab(name){
+  document.querySelectorAll('#wf-case-panel [data-ctab]').forEach(b=>{
+    const on=b.dataset.ctab===name; b.classList.toggle('active',on); b.setAttribute('aria-selected',on?'true':'false'); });
+  document.querySelectorAll('#wf-case-panel [data-cpanel]').forEach(p=>{ p.hidden = p.dataset.cpanel!==name; });
+}
+
+// Panel inferior de la causa: se muestra al elegirla; cada pestaña se llena cuando llegan sus datos.
+async function wfCasePanel(file){
+  const panel=document.getElementById('wf-case-panel'); if(!panel) return;
+  panel.hidden=false; wfCaseTab('plazos');
+  const wait=document.getElementById('wf-salud-wait'), box=document.getElementById('wf-salud-panel');
+  if(wait){ wait.hidden=false; wait.textContent='Calculando los plazos de la causa…'; }
+  if(box) box.hidden=true;
+  try{
+    const z=await (await fetch('/api/security/context?_='+Date.now())).json();
+    const zs=(z&&z.zero_trust)||{}, zi=(z&&z.identity)||{};
+    setTxt('wf-zt-line', `${zi.subject||'Usuario'} (${(zi.roles||[]).join(', ')||'sin rol'}) · cada solicitud se verifica con Keycloak y solo se accede a causas asignadas · modo ${(zs.mode||'enforce').toUpperCase()}.`);
+  }catch(e){ setTxt('wf-zt-line','No se pudo leer el contexto de acceso.'); }
+}
+
+function renderSaludPanel(j, failed){
+  const wait=document.getElementById('wf-salud-wait'), box=document.getElementById('wf-salud-panel');
+  if(!box) return;
+  if(!j){
+    box.hidden=true;
+    if(wait){ wait.hidden=false; wait.textContent = failed ? 'El razonador de plazos no respondió.' : 'No hay plazos evaluables para esta causa.'; }
+    return;
+  }
+  if(wait) wait.hidden=true;
+  box.hidden=false;
   const s=j.salud;
   const col = s==null ? '#64748b' : s>=90?'#10e98c': s>=60?'#ffc947':'#ff4d6d';
-  const badge=document.getElementById('wf-salud-badge');
-  if(badge){ badge.textContent = s==null?'Sin datos':('Salud '+s+'/100'); badge.style.color=col; }
-
   const ring=document.getElementById('wf-salud-ring');
   if(ring){
     const pct=(s==null?0:s)/100, R=52, C=2*Math.PI*R;
     ring.innerHTML=`
       <circle cx="65" cy="65" r="${R}" fill="none" stroke="${col}22" stroke-width="11"/>
       <circle cx="65" cy="65" r="${R}" fill="none" stroke="${col}" stroke-width="11" stroke-linecap="round"
-              stroke-dasharray="${(C*pct).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 65 65)">
-        <animate attributeName="stroke-dasharray" from="0 ${C.toFixed(1)}" to="${(C*pct).toFixed(1)} ${C.toFixed(1)}" dur="0.9s" fill="freeze"/>
-      </circle>
-      <text x="65" y="63" text-anchor="middle" font-family="'Plus Jakarta Sans',sans-serif" font-size="28" font-weight="700" fill="${col}">${s==null?'—':s}</text>
-      <text x="65" y="84" text-anchor="middle" font-size="12" fill="currentColor" opacity=".7">de 100</text>`;
+              stroke-dasharray="${(C*pct).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 65 65)"/>
+      <text x="65" y="66" text-anchor="middle" font-family="'Plus Jakarta Sans',sans-serif" font-size="30" font-weight="700" fill="${col}">${s==null?'—':s}</text>
+      <text x="65" y="88" text-anchor="middle" font-size="12" fill="currentColor" opacity=".7">de 100</text>`;
   }
-  const proc=document.getElementById('wf-salud-proc');
-  if(proc) proc.textContent = j.procedimiento ? `${j.procedimiento.nombre} · ${j.procedimiento.articulos}` : '';
+  setTxt('wf-salud-proc', j.procedimiento ? j.procedimiento.nombre : '');
   const res=document.getElementById('wf-salud-resumen');
-  if(res){
-    res.style.setProperty('--accent', col);
-    res.innerHTML = `<b style="color:${col}">⚖ ${wfEsc(j.resumen||'')}</b>
-      <small>${wfEsc(j.motor||'')} · Art. 73 COGEP: términos en días hábiles, descontando feriados y suspensiones registrados.</small>`;
-  }
+  if(res){ res.textContent = j.resumen || ''; res.style.color = col; }
   const wrap=document.getElementById('wf-salud-reglas');
   if(wrap){
-    wrap.innerHTML=(j.resultados||[]).map((r,i)=>{
+    const rows=(j.resultados||[]).filter(r=>r.estado!=='NO_EVALUABLE');
+    const off=(j.resultados||[]).length-rows.length;
+    wrap.innerHTML=rows.map((r,i)=>{
       const c=SALUD_COL[r.estado]||'#64748b';
-      const dias = r.dias==null?'':` · ${r.dias}/${r.termino_dias} días`;
-      return `<button type="button" class="wf-rule" style="color:${c}" aria-expanded="false" aria-controls="salud-dict-${i}"
-                onclick="const d=document.getElementById('salud-dict-${i}');const o=d.classList.toggle('is-open');this.setAttribute('aria-expanded',o)">
-        <span class="wf-dot"></span>
-        <span class="wf-rule__name">${wfEsc(r.nombre)} <small>(${wfEsc(r.articulo)})</small></span>
-        <span class="wf-chip">${wfEsc(r.estado)}${r.exceso?` +${r.exceso}d`:''}${dias}</span>
-      </button>
-      <div id="salud-dict-${i}" class="wf-rule__detail" style="border-color:${c}">${wfEsc(r.dictamen||'')}</div>`;
-    }).join('');
-  }
-}
-
-function renderTechStrip(j, o, file, security){
-  const strip=document.getElementById('wf-tech-strip');
-  if(!strip) return;
-  strip.style.display='grid';
-  strip.dataset.file=file||'';
-
-  // IA explicable
-  const ai=document.getElementById('wf-tech-ai');
-  if(ai){
-    const n=(j&&j.resultados||[]).filter(r=>r.estado!=='NO_EVALUABLE').length;
-    ai.innerHTML = j ? `
-      <p>El razonador simbólico mapeó las actuaciones a la ontología COGEP y evaluó <b>${n}</b> término(s) legal(es).</p>
-      <div class="wf-mini-stats">
-        <div><b class="wf-ok">${wfEsc(j.cumple)}</b><span>Cumplen</span></div>
-        <div><b class="wf-warn">${wfEsc(j.alertas)}</b><span>Alertas</span></div>
-        <div><b class="wf-bad">${wfEsc(j.incumplimientos)}</b><span>Incumplen</span></div>
-      </div>
-      <p class="wf-muted">Cada dictamen cita su artículo: razonamiento explicable, sin caja negra.</p>`
-      : '<p>Razonador no disponible para esta causa.</p>';
-  }
-
-  // Blockchain: se completa con la evidencia real del panel de evaluación integrada
-  const bc=document.getElementById('wf-tech-bc');
-  if(bc) bc.innerHTML = `<p>Las evaluaciones, documentos observados y revisiones se registran mediante lotes Merkle en <b>Hyperledger Fabric</b>. Los registros anteriores de Besu conservan su verificación.</p>
-    <p class="wf-muted" id="wf-tech-bc-state">Evalúe la causa para generar y anclar su evidencia.</p>
-    <div class="wf-buttons"><button class="vis-ctrl-btn" onclick="const p=document.getElementById('pilot-panel'); if(p) p.scrollIntoView({behavior:'smooth'})">↑ Ver evidencia y verificar</button></div>`;
-
-  // Open Data
-  const od=document.getElementById('wf-tech-od');
-  if(od){
-    od.innerHTML = o
-      ? '<p>Vista <b>pseudonimizada y minimizada</b>: sin número real de causa, partes, funcionarios ni documentos. Su publicación requiere aprobación.</p>'
-      : '<p>No disponible.</p>';
-    const pre=document.getElementById('wf-od-preview');
-    if(pre) pre.textContent = o ? JSON.stringify({'@id':o['@id'],'@type':o['@type'],'estadoProcesal':o['estadoProcesal'],'actuaciones':`${(o.actuaciones||[]).length} schema:Action`},null,2) : '';
-  }
-
-  // Zero Trust: identidad verificada por Keycloak
-  const zs=(security&&security.zero_trust)||{};
-  const zi=(security&&security.identity)||{};
-  const mode=(zs.mode||'—').toUpperCase();
-  const ztb=document.getElementById('wf-zt-badge');
-  if(ztb){ ztb.textContent=mode; ztb.style.color=mode==='ENFORCE'?'var(--ok)':'var(--warn)'; }
-  const zt=document.getElementById('wf-tech-zt');
-  if(zt) zt.innerHTML = '<p>Cada solicitud se verifica (firma RS256, emisor, audiencia y expiración) y se autoriza por <b>rol</b> y por <b>causa asignada</b>.</p>';
-  const ztc=document.getElementById('wf-zt-context');
-  if(ztc){
-    const rows=[['Usuario', zi.subject||'anónimo'], ['Roles', (zi.roles||[]).join(', ')||'—'],
-                ['Identidad', zs.identity_provider||'Keycloak OIDC'], ['Correlación', (security&&security.correlation_id)||'—']];
-    ztc.innerHTML = rows.map(([k,v])=>`<dt>${wfEsc(k)}</dt><dd title="${wfEsc(v)}">${wfEsc(v)}</dd>`).join('');
+      const dias = r.dias==null?'':`${r.dias} de ${r.termino_dias} días`;
+      return `<details class="wf-rule-row" style="--c:${c}">
+        <summary><span class="wf-dot" style="color:${c}"></span>
+          <span class="wf-rule__name">${wfEsc(r.nombre)} <small>${wfEsc(r.articulo)}</small></span>
+          <span class="wf-rule__state" style="color:${c}">${wfEsc(WF_VEREDICTO[r.estado]||r.estado)}${r.exceso?` · +${r.exceso} días`:''}</span>
+          <span class="wf-rule__days">${dias}</span></summary>
+        <p>${wfEsc(r.dictamen||'')}</p>
+      </details>`;
+    }).join('') + (off?`<p class="wf-muted">${off} regla(s) no aplican o no tienen datos suficientes en esta causa.</p>`:'');
   }
 }
 
 function odOpen(fmt){
-  const file=(wfState.causa&&wfState.causa.file)||document.getElementById('wf-tech-strip').dataset.file;
+  const file=wfState.causa&&wfState.causa.file;
   if(!file) return;
   window.open('/api/opendata?file='+encodeURIComponent(file)+'&format='+fmt,'_blank');
-}
-
-// ── Análisis IA de actuación (tab 06): errores jurídicos del documento ──
-async function wfPopulateActos(){
-  const sel=document.getElementById('wf-acto-sel');
-  if(!sel || sel.options.length>1) return;
-  try{
-    const kb=await (await fetch('/api/cogep/kb?_='+Date.now())).json();
-    (kb.actos||[]).forEach(a=>{
-      if(!(a.requisitos&&a.requisitos.length) && !a.keywords) return;
-      const o=document.createElement('option');
-      o.value=a.id; o.textContent=`${a.nombre} (${a.articulo})`;
-      sel.appendChild(o);
-    });
-  }catch(e){ console.warn('wfPopulateActos', e); }
-}
-
-async function wfAnalizarActuacion(){
-  const inp=document.getElementById('wf-pdf-input'), st=document.getElementById('wf-pdf-status');
-  const res=document.getElementById('wf-pdf-result'), box=document.getElementById('wf-hallazgos');
-  const acto=(document.getElementById('wf-acto-sel')||{}).value||'';
-  if(!inp||!inp.files||!inp.files.length){ if(st) st.textContent='Seleccione primero el PDF/TXT de la actuación.'; return; }
-  if(st) st.textContent='⏳ El agente está leyendo el documento y verificando los requisitos del COGEP…';
-  if(res){ res.style.display='none'; }
-  if(box){ box.style.display='none'; box.innerHTML=''; }
-  try{
-    const fd=new FormData();
-    fd.append('file', inp.files[0]);
-    fd.append('acto', acto);
-    fd.append('expediente', (wfState.causa&&wfState.causa.file)||'');
-    const r=await fetch('/api/cogep/analisis',{method:'POST',body:fd});
-    const j=await r.json();
-    if(st) st.textContent='';
-    wfRenderAnalisis(j, res, box);
-  }catch(e){
-    if(st) st.textContent='';
-    res.style.display='block'; res.style.borderColor='#ff4d6d';
-    res.innerHTML='<span style="color:#ff4d6d">Error de red durante el análisis.</span>';
-  }
 }
 
 // Render compartido del resultado de /api/cogep/analisis (banner + hallazgos)

@@ -17,11 +17,17 @@ from .dates import fold
 
 # Resoluciones que ponen fin a la instancia (habilitan la ejecutoria).
 FINAL_FAMILIES = {"sentencia_aceptar", "sentencia_negar", "sentencia", "conciliacion", "abandono_245", "abandono_87",
-                  "inadmision", "desistimiento", "transaccion", "allanamiento", "archivo_no_completar"}
+                  "inadmision", "desistimiento", "transaccion", "allanamiento", "archivo_no_completar", "retiro", "mediacion"}
 EXECUTION_FAMILIES = {"inicio_ejecucion", "perito_ejecucion", "mandamiento", "incumplimiento_mandamiento",
                       "oposicion_ejecucion", "avaluo", "audiencia_ejecucion", "remate", "conclusion_ejecucion"}
 
+FIN_LABEL = "FIN DEL PROCESO"
+
 FAMILIES: list[dict] = [
+    # Evento FIN del BPMN: auto que declara concluido el proceso y ordena su archivo.
+    {"id": "fin", "patron": r"^fin del proceso$", "nombre": "Conclusión del proceso y archivo",
+     "tipo": "AUTO DE SUSTANCIACION", "emisor": "juez", "decisiva": True, "articulos": [], "requiere": [],
+     "senales": ["archivo"], "plantilla": "cierre"},
     {"id": "ejecutoria_superior", "patron": r"ejecutoria del superior", "nombre": "Recepción del proceso con ejecutoria del superior",
      "tipo": "AUTO DE SUSTANCIACION", "emisor": "juez", "decisiva": True, "articulos": ["Art. 99", "Art. 101"],
      "requiere": ["apelacion", "sin_ejecutoria"], "senales": ["ejecutoria"], "plantilla": "generica"},
@@ -125,6 +131,15 @@ FAMILIES: list[dict] = [
      "senales": [], "plantilla": "generica"},
     {"id": "inadmision", "patron": r"inadmision", "nombre": "Inadmisión de la demanda", "tipo": "AUTO INTERLOCUTORIO",
      "emisor": "juez", "decisiva": True, "articulos": ["Art. 147"], "requiere": ["sin_resolucion_final"], "senales": ["archivo"],
+     "plantilla": "generica"},
+    {"id": "retiro", "patron": r"retiro de la demanda", "nombre": "Retiro de la demanda", "tipo": "AUTO INTERLOCUTORIO",
+     "emisor": "juez", "decisiva": True, "articulos": ["Art. 236"], "requiere": ["sin_resolucion_final"], "senales": ["archivo"],
+     "plantilla": "generica"},
+    {"id": "pago", "patron": r"solucion o pago|extincion de la obligacion", "nombre": "Pago o extinción de la obligación",
+     "tipo": "AUTO DE SUSTANCIACION", "emisor": "juez", "decisiva": True, "articulos": [], "requiere": ["titulo_ejecucion"],
+     "senales": ["archivo"], "plantilla": "generica"},
+    {"id": "mediacion", "patron": r"acuerdo de mediacion", "nombre": "Acuerdo de mediación", "tipo": "AUTO INTERLOCUTORIO",
+     "emisor": "juez", "decisiva": True, "articulos": [], "requiere": ["sin_resolucion_final"], "senales": ["archivo"],
      "plantilla": "generica"},
     {"id": "desistimiento", "patron": r"desistimiento", "nombre": "Desistimiento", "tipo": "AUTO INTERLOCUTORIO",
      "emisor": "juez", "decisiva": True, "articulos": ["Art. 237", "Art. 238", "Art. 239"],

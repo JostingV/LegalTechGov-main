@@ -34,7 +34,7 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
      Va la ÚLTIMA: gana por cascada sin !important. -->
 <link rel="stylesheet" href="../assets/css/controls.css?v=20260917g">
 <!-- Sistema visual propio del modulo 06 (escala tipografica y rejillas). -->
-<link rel="stylesheet" href="../assets/css/workflow.css?v=20261220a">
+<link rel="stylesheet" href="../assets/css/workflow.css?v=20261220i">
 <style>
 /* ── Animaciones flujo procesal (tab 06) + COGEP ─────────────────── */
 @keyframes wfDashMove { to { stroke-dashoffset: -48; } }
@@ -74,9 +74,9 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
 </style>
 <!-- Runtime compartido (header/nav, tema, animación de arranque) + lógica propia de esta página -->
 <script src="../assets/js/core.js?v=20260917g" defer></script>
-<script src="../assets/js/tab-workflow.js?v=20261220a" defer></script>
-<script src="../assets/js/tab-pilot.js?v=20261125-workflows" defer></script>
-<script src="../assets/js/tab-harness.js?v=20261220a" defer></script>
+<script src="../assets/js/tab-workflow.js?v=20261220i" defer></script>
+<script src="../assets/js/tab-pilot.js?v=20261220i" defer></script>
+<script src="../assets/js/tab-harness.js?v=20261220i" defer></script>
 </head>
 <body data-page="workflow">
 
@@ -114,6 +114,30 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
       </div>
     </div>
     <div class="pbody">
+      <!-- Harness XAI (determinista, sin LLM): el juez elige la siguiente actuación sobre el propio diagrama -->
+      <div class="hx-top" id="hx-top" hidden>
+        <div class="hx-top__row">
+          <div class="hx-seg" role="radiogroup" aria-label="Modo del Harness XAI">
+            <button type="button" role="radio" data-mode="real" onclick="hxSetMode('real')">Recorrido real</button>
+            <button type="button" role="radio" data-mode="validacion" onclick="hxSetMode('validacion')">Validación</button>
+            <button type="button" role="radio" data-mode="continuacion" onclick="hxSetMode('continuacion')">Continuación</button>
+          </div>
+          <label class="hx-cut" id="hx-cut" hidden><span>Cortar en</span>
+            <select id="hx-corte" class="app-select" onchange="hxLoad()"></select>
+          </label>
+          <span class="hx-top__tag">Harness XAI · determinista, sin LLM</span>
+        </div>
+        <p class="hx-status" id="hx-status" aria-live="polite"></p>
+        <div class="hx-legend" id="hx-legend" hidden>
+          <span><i class="hx-sw hx-sw--ok"></i>Recomendada</span>
+          <span><i class="hx-sw hx-sw--go"></i>Procede</span>
+          <span><i class="hx-sw hx-sw--low"></i>Poco sustentada</span>
+          <span><i class="hx-sw hx-sw--bad"></i>Bloqueada</span>
+          <span><i class="hx-sw hx-sw--ant"></i>Antecedente</span>
+          <span id="hx-legend-hyp" hidden><i class="hx-sw hx-sw--hyp"></i>Especulada</span>
+        </div>
+        <div class="hx-route" id="hx-route" hidden></div>
+      </div>
       <div class="wf-controls">
         <div class="wf-toolbar" role="toolbar" aria-label="Controles del diagrama">
           <div class="wf-toolbar__group" aria-label="Vista">
@@ -132,7 +156,7 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
           </div>
         </div>
       </div>
-      <p class="wf-hint"><span>Arrastre para mover · rueda del ratón para acercar</span><span id="wf-causa-info" class="wf-hint__case"></span></p>
+      <p class="wf-hint" id="wf-causa-info"></p>
       <div id="wf-canvas-wrap" class="wf-canvas">
         <svg id="wf-svg" role="img" aria-label="Diagrama BPMN del proceso"></svg>
         <div id="wf-tip" class="wf-tip"></div>
@@ -147,109 +171,47 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
           </div>
         </div>
       </div>
-      <div class="wf-flow-foot">
-        <div class="wf-stats">
-          <div class="wf-stat" style="--accent:var(--cyan)"><b id="wf-k-act">—</b><span>Actividades</span></div>
-          <div class="wf-stat" style="--accent:var(--gold)"><b id="wf-k-flow">—</b><span>Flujos</span></div>
-          <div class="wf-stat" style="--accent:var(--violet)"><b id="wf-k-stage">—</b><span>Etapas</span></div>
-          <div class="wf-stat" style="--accent:var(--ok)"><b id="wf-k-ev">—</b><span>Eventos</span></div>
-        </div>
-        <div id="wf-legend" class="wf-legend"></div>
-      </div>
+      <div id="wf-legend" class="wf-legend"></div>
     </div>
   </section>
 
-  <!-- ── SALUD DEL JUICIO — dictamen del razonador COGEP ─────────── -->
-  <section class="panel" id="wf-salud-panel" style="display:none" aria-labelledby="wf-salud-title">
+  <!-- ── ANÁLISIS DE LA CAUSA: plazos, evidencia e integridad en un solo panel ── -->
+  <section class="panel" id="wf-case-panel" hidden aria-labelledby="wf-case-title">
     <div class="ph">
-      <h2 class="ptitle" id="wf-salud-title">🩺 Salud del juicio — dictamen del razonador COGEP</h2>
-      <span class="pbadge" id="wf-salud-badge">—</span>
+      <h2 class="ptitle" id="wf-case-title">Análisis de la causa</h2>
+      <div class="hx-seg" role="tablist" aria-label="Secciones del análisis">
+        <button type="button" role="tab" data-ctab="plazos" class="active" aria-selected="true" onclick="wfCaseTab('plazos')">Plazos</button>
+        <button type="button" role="tab" data-ctab="evidencia" aria-selected="false" onclick="wfCaseTab('evidencia')">Evidencia</button>
+        <button type="button" role="tab" data-ctab="integridad" aria-selected="false" onclick="wfCaseTab('integridad')">Integridad</button>
+      </div>
     </div>
     <div class="pbody">
-      <div class="wf-health">
-        <div class="wf-health__score">
-          <svg id="wf-salud-ring" width="160" height="160" viewBox="0 0 130 130" aria-hidden="true"></svg>
-          <p id="wf-salud-proc"></p>
-        </div>
-        <div class="wf-health__detail">
-          <div id="wf-salud-resumen" class="wf-callout"></div>
-          <div id="wf-salud-reglas" class="wf-rules"></div>
+      <div data-cpanel="plazos">
+        <p class="wf-status" id="wf-salud-wait">Calculando los plazos de la causa…</p>
+        <div class="wf-health" id="wf-salud-panel" hidden>
+          <div class="wf-health__score">
+            <svg id="wf-salud-ring" width="120" height="120" viewBox="0 0 130 130" aria-hidden="true"></svg>
+            <p id="wf-salud-proc"></p>
+          </div>
+          <div class="wf-health__detail">
+            <p id="wf-salud-resumen" class="wf-health__sum"></p>
+            <div id="wf-salud-reglas" class="wf-rules"></div>
+          </div>
         </div>
       </div>
-      <div class="wf-analysis">
-        <div>
-          <h3 class="wf-subtitle">⚖ Análisis IA de una actuación</h3>
-          <p class="wf-muted">Seleccione el acto (o deje la detección automática) y suba el documento del juzgador en PDF o TXT.</p>
+      <div data-cpanel="evidencia" hidden><div id="pilot-panel"></div></div>
+      <div data-cpanel="integridad" hidden>
+        <div class="wf-int">
+          <section><h3 class="wfx-label">Blockchain</h3><div id="pilot-integrity"><p class="wf-muted">Evalúe la causa en «Evidencia» para registrar y anclar su resultado.</p></div></section>
+          <section><h3 class="wfx-label">Acceso</h3><p id="wf-zt-line" class="hx-text"></p></section>
+          <section><h3 class="wfx-label">Datos abiertos</h3>
+            <p class="hx-text">Vista seudonimizada de la causa (sin partes ni funcionarios). No se publica sin aprobación.</p>
+            <div class="hx-actions"><button class="vis-ctrl-btn" onclick="odOpen('jsonld')">⤓ JSON-LD</button>
+              <button class="vis-ctrl-btn" onclick="odOpen('csv')">⤓ CSV</button></div></section>
         </div>
-        <div class="wf-analysis__controls">
-          <label class="wf-field"><span>Acto procesal</span>
-            <select id="wf-acto-sel" class="app-select"><option value="">— Detectar acto automáticamente —</option></select>
-          </label>
-          <label class="wf-field"><span>Documento</span><input type="file" id="wf-pdf-input" accept=".pdf,.txt"></label>
-          <button class="vis-ctrl-btn" onclick="wfAnalizarActuacion()">🤖 Analizar con IA COGEP</button>
-        </div>
-        <div id="wf-pdf-status" class="wf-status" aria-live="polite"></div>
-        <div id="wf-pdf-result" class="wf-result wf-callout"></div>
-        <div id="wf-hallazgos" class="wf-findings"></div>
       </div>
     </div>
   </section>
-
-  <!-- ── HARNESS XAI — siguiente actuación (determinista, sin LLM) ── -->
-  <section class="panel" id="hx-panel" style="display:none" aria-labelledby="hx-title">
-    <div class="ph">
-      <h2 class="ptitle" id="hx-title">Harness XAI — siguiente actuación</h2>
-      <span class="pbadge">determinista · sin LLM</span>
-    </div>
-    <div class="pbody">
-      <p class="wf-muted" id="hx-reached"></p>
-      <div class="hx-controls">
-        <div class="hx-seg" role="group" aria-label="Modo">
-          <button type="button" data-mode="validacion" onclick="hMode('validacion')">Validación</button>
-          <button type="button" data-mode="continuacion" onclick="hMode('continuacion')">Continuación</button>
-        </div>
-        <label class="wf-field" id="hx-corte-field"><span>Cortar en la etapa</span>
-          <select id="hx-corte" class="app-select"></select>
-        </label>
-        <span class="hx-unlock" id="hx-unlock" style="display:none"></span>
-        <button class="vis-ctrl-btn" onclick="hLoadOptions()">Ver opciones</button>
-      </div>
-      <div id="hx-status" class="wf-status" aria-live="polite"></div>
-      <div id="hx-options"></div>
-      <div id="hx-result"></div>
-    </div>
-  </section>
-
-  <!-- ── TECNOLOGÍAS INTEGRADAS (estado real de la causa) ─────────── -->
-  <div id="wf-tech-strip" class="wf-tech-grid" style="display:none">
-    <section class="panel">
-      <div class="ph"><h2 class="ptitle">🤖 IA explicable</h2><span class="pbadge">reglas · XAI</span></div>
-      <div class="pbody" id="wf-tech-ai"></div>
-    </section>
-    <section class="panel">
-      <div class="ph"><h2 class="ptitle">⛓ Blockchain</h2><span class="pbadge">Hyperledger Fabric · piloto S7</span></div>
-      <div class="pbody" id="wf-tech-bc"></div>
-    </section>
-    <section class="panel">
-      <div class="ph"><h2 class="ptitle">Vista privada seudonimizada</h2><span class="pbadge">No publicada</span></div>
-      <div class="pbody">
-        <div id="wf-tech-od"></div>
-        <p class="wf-muted">Esta vista requiere acceso a la causa. Las publicaciones agregadas y aprobadas están en el <a href="workflow-operations.html#catalog">catálogo Open Data</a>.</p>
-        <pre id="wf-od-preview" class="wf-pre"></pre>
-        <div class="wf-buttons">
-          <button class="vis-ctrl-btn" onclick="odOpen('jsonld')">⤓ JSON-LD</button>
-          <button class="vis-ctrl-btn" onclick="odOpen('csv')">⤓ CSV</button>
-        </div>
-      </div>
-    </section>
-    <section class="panel">
-      <div class="ph"><h2 class="ptitle">🛡 Zero Trust</h2><span class="pbadge" id="wf-zt-badge">—</span></div>
-      <div class="pbody">
-        <div id="wf-tech-zt"></div>
-        <dl id="wf-zt-context" class="wf-kv"></dl>
-      </div>
-    </section>
-  </div>
 
   <!-- ── CHAT FLOTANTE COGEP IA ───────────────────────────────────── -->
   <div id="wf-chat" class="wf-chat" style="display:none">

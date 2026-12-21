@@ -6,6 +6,8 @@
 * Corte (modo validación): la causa se detiene en la etapa X; las actuaciones posteriores
   quedan ocultas al harness y sirven solo para comparar.
 * Continuación (modo 2): se desbloquea la etapa siguiente a la más avanzada alcanzada.
+* Eventos FIN: el flujo llega a ellos desde las actividades que concluyen el proceso; una actividad
+  conecta con el FIN si ella, u otra con el mismo nombre en el diagrama, tiene un arco hacia el evento.
 """
 
 from __future__ import annotations
@@ -55,7 +57,7 @@ class Step:
         return {"seq": self.seq, "fecha": self.fecha, "hora": self.hora, "nombre": self.nombre, "tipo": self.tipo,
                 "nodeId": self.node_id, "actividad_bpmn": self.node_label,
                 "etapa": model.stage_name(self.stage_idx), "etapa_por": self.stage_by or None,
-                "familia": self.family["id"], "decisiva": self.decisive}
+                "familia": self.family["id"], "decisiva": self.decisive, "hipotetica": bool(self.raw.get("_hipotetica"))}
 
 
 class ProcessModel:
@@ -67,6 +69,10 @@ class ProcessModel:
         self.stage_index = {s["id"]: i for i, s in enumerate(self.stages)}
         self.nodes = {n["id"]: n for n in workflow.get("nodes") or [] if n.get("kind") == "activity"}
         self.events = {n["id"]: n for n in workflow.get("nodes") or [] if n.get("kind") != "activity"}
+        self.ends = {i for i, n in self.events.items() if str(n.get("eventType") or "").lower() == "end"}
+        self.label_ids: dict[str, set[str]] = {}
+        for n in self.nodes.values():
+            self.label_ids.setdefault(norm_label(n["label"]), set()).add(n["id"])
         self.out: dict[str, list[str]] = {}
         for f in workflow.get("flows") or []:
             self.out.setdefault(f["source"], []).append(f["target"])
@@ -117,6 +123,14 @@ class ProcessModel:
 
     def successors(self, node_id: str) -> set[str]:
         return {t for t in self.out.get(node_id, []) if t in self.nodes}
+
+    def ends_from(self, node_id: str | None) -> list[str]:
+        """Eventos FIN a los que llega el flujo desde la actividad (o desde otra con su mismo nombre)."""
+        node = self.nodes.get(node_id or "")
+        if not node:
+            return []
+        ids = self.label_ids.get(norm_label(node["label"]), {node["id"]})
+        return sorted({t for i in ids for t in self.out.get(i, []) if t in self.ends})
 
     # ── trayectoria de una causa ──
     def trace(self, pasos: list[dict]) -> list[Step]:

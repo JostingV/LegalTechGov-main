@@ -6,13 +6,21 @@ transversal; el harness la evalúa, redacta la providencia y la compara con la r
 
 Modo 2 «continuacion»: la causa se toma completa; se desbloquea la etapa siguiente a la más
 avanzada. Si existe un documento posterior que corresponda a la opción, se compara con él;
-si no, la confianza se calcula con los antecedentes, la norma y el corpus.
+si no, la efectividad se mide frente a providencias reales del mismo tipo en otras causas.
+
+Ruta especulativa (continuación): las actuaciones que el juez va eligiendo se agregan como
+antecedentes hipotéticos, cada una redactada por el harness, hasta llegar a un evento FIN.
+Supuesto declarado: entre actuaciones especuladas transcurren 15 días hábiles sin impugnación.
+En el FIN se dicta el auto de conclusión y archivo; su confianza es la media geométrica del
+sustento de cada paso y su efectividad combina la similitud de la ruta con las trayectorias
+reales del corpus y la de cada providencia con providencias reales del mismo tipo.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -21,15 +29,19 @@ from typing import Any, Callable
 
 from . import HARNESS_ID, HARNESS_VERSION
 from .catalog import FINAL_FAMILIES, catalog_hash, family_of
-from .compare import compare
+from .compare import compare, cosine, tokens
 from .dates import find_dates, fold
 from .documents import analyze_case, public
-from .drafting import AVISO, draft
+from .drafting import AVISO, conclusion_type, draft
 from .flow import ProcessModel, Step, norm_label
 from .ranking import Corpus, CaseState, evaluate_check, months_between, rank, why
 
 ACCEPTANCE = 0.70
 MODES = ("validacion", "continuacion")
+HYP_GAP_DAYS = 15           # días hábiles supuestos entre actuaciones especuladas (términos de ley sin impugnación)
+MAX_ROUTE = 30
+CORPUS_TOP = 3              # providencias reales más parecidas con que se compara (otra causa)
+CORPUS_LCS_TOKENS = 600
 
 
 @dataclass
@@ -55,6 +67,10 @@ class HarnessError(ValueError):
 
 
 _CORPUS: dict[str, tuple[str, Corpus]] = {}
+_CORPUS_TEXTS: dict[str, tuple[str, dict[str, list[tuple[str, str]]]]] = {}
+_EFF_CACHE: dict[str, dict | None] = {}
+_ROUTE_CACHE: dict[str, tuple] = {}
+_ROUTE_MAX = 256
 _DOCS: dict[tuple, dict] = {}
 _DOCS_MAX = 8
 
@@ -81,8 +97,7 @@ def model_for(deps: Deps, data: dict) -> ProcessModel:
 
 def corpus_for(deps: Deps, model: ProcessModel, code: str) -> Corpus:
     files = sorted(deps.list_cases())
-    stamp = hashlib.sha256("|".join(f"{f}:{(deps.cases_dir / f).stat().st_mtime_ns}" for f in files
-                                    if (deps.cases_dir / f).exists()).encode()).hexdigest()
+    stamp = _corpus_stamp(deps, files)
     cached = _CORPUS.get(code)
     if cached and cached[0] == stamp:
         return cached[1]
@@ -98,6 +113,57 @@ def corpus_for(deps: Deps, model: ProcessModel, code: str) -> Corpus:
     corpus = Corpus.build(cases, model)
     _CORPUS[code] = (stamp, corpus)
     return corpus
+
+
+def _corpus_stamp(deps: Deps, files: list[str]) -> str:
+    return hashlib.sha256("|".join(f"{f}:{(deps.cases_dir / f).stat().st_mtime_ns}" for f in files
+                                   if (deps.cases_dir / f).exists()).encode()).hexdigest()
+
+
+def corpus_texts(deps: Deps, model: ProcessModel, code: str) -> dict[str, list[tuple[str, str]]]:
+    """Providencias reales con texto (ProvidenciaTexto del SATJE) por familia, en causas del mismo flujo."""
+    files = sorted(deps.list_cases())
+    stamp = _corpus_stamp(deps, files)
+    cached = _CORPUS_TEXTS.get(code)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    out: dict[str, list[tuple[str, str]]] = {}
+    for f in files:
+        try:
+            d = (deps.load_case_light or deps.load_case)(f)
+        except Exception:
+            continue
+        if not isinstance(d, dict) or "error" in d or _flow_code(d.get("pasos") or []) != code:
+            continue
+        number = _case_number(d, f)
+        for s in model.trace(d.get("pasos") or []):
+            text = s.raw.get("ProvidenciaTexto")
+            if isinstance(text, str) and len(text.strip()) > 200:
+                out.setdefault(s.family["id"], []).append((number, text))
+    _CORPUS_TEXTS[code] = (stamp, out)
+    return out
+
+
+def corpus_effectiveness(deps: Deps, model: ProcessModel, code: str, family: str, generated: str, ctx: dict,
+                         number: str) -> dict | None:
+    """Efectividad frente a las providencias reales del mismo tipo en otras causas (las más parecidas)."""
+    key = _digest([code, family, number, generated])
+    if key in _EFF_CACHE:
+        return _EFF_CACHE[key]
+    refs = [t for c, t in corpus_texts(deps, model, code).get(family, []) if c != number]
+    result = None
+    if refs:
+        tg = tokens(generated)
+        top = sorted(refs, key=lambda t: -cosine(tg, tokens(t)))[:CORPUS_TOP]
+        scores = [compare(generated, t, family=family, real_family=family, real_date=None, draft_date=None, ctx=ctx,
+                          index=deps.legal_index, cross_case=True, lcs_tokens=CORPUS_LCS_TOKENS)["efectividad"]
+                  for t in top]
+        result = {"efectividad": round(sum(scores) / len(scores), 4), "referencias": len(refs), "comparadas": len(top),
+                  "base": f"providencias reales del mismo tipo en otras causas del flujo {code} (las {len(top)} más parecidas)"}
+    if len(_EFF_CACHE) > 512:
+        _EFF_CACHE.clear()
+    _EFF_CACHE[key] = result
+    return result
 
 
 def _documents(deps: Deps, number: str, pasos: list[dict], ocr: bool) -> dict:
@@ -199,13 +265,83 @@ def _scenario(deps: Deps, file: str, modo: str, corte: str | None, fecha: str | 
     else:
         cut, cut_stage, hidden, real_next = len(steps), reached, [], None
         reference = date.fromisoformat(fecha) if fecha else deps.today()
-        unlocked = (reached + 1) if reached is not None and reached + 1 < len(model.stages) else None
+        unlocked = _unlocked(model, reached)
     docs = _documents(deps, number, pasos, ocr)
     texts = _texts_by_seq(docs, pasos)
     state = _state(steps[:cut], docs, texts, reference, deps)
     return {"data": data, "pasos": pasos, "number": number, "model": model, "code": code, "steps": steps,
             "reached": reached, "cut": cut, "cut_stage": cut_stage, "hidden": hidden, "real_next": real_next,
-            "reference": reference, "unlocked": unlocked, "docs": docs, "texts": texts, "state": state}
+            "reference": reference, "unlocked": unlocked, "docs": docs, "texts": texts, "state": state,
+            "start_stage": cut_stage, "ruta": []}
+
+
+def _unlocked(model: ProcessModel, reached: int | None) -> int | None:
+    return (reached + 1) if reached is not None and reached + 1 < len(model.stages) else None
+
+
+def _parse_route(ruta) -> list[str]:
+    if not ruta:
+        return []
+    items = [r.strip() for r in (ruta.split(",") if isinstance(ruta, str) else ruta) if r and r.strip()]
+    if len(items) > MAX_ROUTE:
+        raise HarnessError(f"La ruta admite como máximo {MAX_ROUTE} actuaciones.")
+    return items
+
+
+def _apply_route(deps: Deps, sc: dict, corpus: Corpus, file: str, ruta: list[str]) -> None:
+    """Agrega como antecedentes hipotéticos las actuaciones elegidas por el juez, cada una redactada."""
+    if not ruta:
+        return
+    if sc["hidden"]:
+        raise HarnessError("La ruta especulativa solo aplica en el modo continuación.")
+    model: ProcessModel = sc["model"]
+    base = [sc["number"], sc["reference"].isoformat(), catalog_hash(),
+            [(s.seq, s.nombre, s.fecha) for s in sc["state"].steps], sorted(d.get("sha256") or "" for d in sc["docs"]["documentos"])]
+    steps, texts = list(sc["state"].steps), dict(sc["texts"])
+    # Prefijo ya especulado (la interfaz agrega una actuación por vez): se reanuda desde él.
+    start = 0
+    for k in range(len(ruta), 0, -1):
+        hit = _ROUTE_CACHE.get(_digest(base + [ruta[:k]]))
+        if hit:
+            steps, texts, reference, records = list(hit[0]), dict(hit[1]), hit[2], [dict(r) for r in hit[3]]
+            reached = model.reached(steps)
+            sc["ruta"] = records
+            sc.update(reference=reference, texts=texts, cut_stage=reached, unlocked=_unlocked(model, reached),
+                      state=_state(steps, sc["docs"], texts, reference, deps))
+            start = k
+            break
+    for i, node_id in enumerate(ruta[start:], start + 1):
+        ranked = _ranked(model, sc, corpus, file)
+        opt = next((o for o in ranked if o["nodeId"] == node_id), None)
+        if opt is None:
+            raise HarnessError(f"El paso {i} de la ruta ya no está disponible en ese punto del proceso.")
+        if opt["grupo"] == "fin":
+            raise HarnessError("La ruta ya llegó al evento FIN: no admite más actuaciones.")
+        if opt["procede"] is False:
+            failed = "; ".join(c["descripcion"] for c in opt["precondiciones"] if c["cumple"] is False) or ", ".join(opt["bloqueos"])
+            raise HarnessError(f"El paso {i} de la ruta («{opt['actividad']}») está bloqueado: {failed}.")
+        ctx = _context(sc, opt)
+        prov = draft(opt, ctx)
+        seq = (steps[-1].seq if steps else 0) + 1
+        when = sc["reference"]
+        step = model.trace([{"seq": seq, "FechaProvidencia": when.isoformat(), "NombreProvidencia": opt["actividad"],
+                             "TipoProvidencia": opt["tipo_providencia"], "nodeId": node_id, "_hipotetica": True}])[0]
+        steps.append(step)
+        texts[seq] = (prov["texto"], "providencia especulada por el harness")
+        sc["ruta"].append({"paso": i, "seq": seq, "nodeId": node_id, "actividad": opt["actividad"], "grupo": opt["grupo"],
+                           "familia": opt["familia"], "fecha": when.isoformat(), "puntaje": opt["puntaje"],
+                           "procede": opt["procede"], "texto": prov["texto"], "_texto": prov["texto"], "_ctx": ctx})
+        reference = _add_business_days(deps, when, HYP_GAP_DAYS)
+        reached = model.reached(steps)
+        sc.update(reference=reference, texts=texts, cut_stage=reached, unlocked=_unlocked(model, reached),
+                  state=_state(steps, sc["docs"], texts, reference, deps))
+        if len(_ROUTE_CACHE) >= _ROUTE_MAX:
+            _ROUTE_CACHE.pop(next(iter(_ROUTE_CACHE)))
+        _ROUTE_CACHE[_digest(base + [ruta[:i]])] = (list(steps), dict(texts), reference, [dict(r) for r in sc["ruta"]])
+
+
+def _public_route(sc: dict) -> list[dict]:
+    return [{k: v for k, v in r.items() if not k.startswith("_")} for r in sc["ruta"]]
 
 
 def _context(sc: dict, option: dict) -> dict:
@@ -399,11 +535,12 @@ def _ranked(model: ProcessModel, sc: dict, corpus: Corpus, file: str) -> list[di
 
 
 def options(deps: Deps, file: str, modo: str, corte: str | None = None, fecha: str | None = None,
-            limit: int = 15, ocr: bool = False) -> dict:
+            limit: int = 15, ocr: bool = False, ruta=None) -> dict:
     sc = _scenario(deps, file, modo, corte, fecha, ocr)
     sc["deps"] = deps
     model: ProcessModel = sc["model"]
     corpus = corpus_for(deps, model, sc["code"])
+    _apply_route(deps, sc, corpus, file, _parse_route(ruta))
     ranked = _ranked(model, sc, corpus, file)
     best = ranked[0]
     for o in ranked[:limit]:
@@ -411,6 +548,9 @@ def options(deps: Deps, file: str, modo: str, corte: str | None = None, fecha: s
     return {"causa": sc["number"], "modo": modo, "corte": corte, "fecha_decision": sc["reference"].isoformat(),
             "etapa_corte": model.stage_name(sc["cut_stage"]), "etapa_desbloqueada": model.stage_name(sc["unlocked"]),
             "antecedentes": [s.public(model) for s in sc["state"].steps],
+            "ruta": _public_route(sc), "fin_disponible": any(o["grupo"] == "fin" for o in ranked),
+            "supuesto_ruta": (f"Cada actuación especulada se dicta {HYP_GAP_DAYS} días hábiles después de la anterior, "
+                              "sin impugnación de las partes.") if sc["ruta"] else None,
             "ocultas": len(sc["hidden"]), "opciones": ranked[:limit],
             "resto": [{"nodeId": o["nodeId"], "actividad": o["actividad"], "puntaje": o["puntaje"], "grupo": o["grupo"]}
                       for o in ranked[limit:]],
@@ -418,11 +558,12 @@ def options(deps: Deps, file: str, modo: str, corte: str | None = None, fecha: s
 
 
 def run(deps: Deps, file: str, modo: str, opcion: str, corte: str | None = None, fecha: str | None = None,
-        ocr: bool = False, actor: str = "harness") -> dict:
+        ocr: bool = False, actor: str = "harness", ruta=None) -> dict:
     sc = _scenario(deps, file, modo, corte, fecha, ocr)
     sc["deps"] = deps
     model: ProcessModel = sc["model"]
     corpus = corpus_for(deps, model, sc["code"])
+    _apply_route(deps, sc, corpus, file, _parse_route(ruta))
     ranked = _ranked(model, sc, corpus, file)
     option = next((o for o in ranked if o["nodeId"] == opcion), None)
     if option is None:
@@ -431,8 +572,11 @@ def run(deps: Deps, file: str, modo: str, opcion: str, corte: str | None = None,
     best = ranked[0]
     option["por_que"] = why(option, best, model.codigo)
     ctx = _context(sc, option)
+    is_end = option["grupo"] == "fin"
+    if is_end:
+        ctx["conclusion"] = {**option["conclusion"], "articulos": option["articulos"]}
     providencia = draft(option, ctx)
-    reference = _real_reference(sc, option)
+    reference = None if is_end else _real_reference(sc, option)
     comparison = None
     if reference and reference.get("texto"):
         comparison = compare(providencia["secciones"]["cuerpo"] + "\n" + providencia["secciones"]["encabezado"],
@@ -440,7 +584,18 @@ def run(deps: Deps, file: str, modo: str, opcion: str, corte: str | None = None,
                              real_date=reference.get("fecha"), draft_date=providencia["fecha"], ctx=ctx,
                              business_days=deps.business_days, index=deps.legal_index)
     confidence = _confidence(option, ranked)
-    metric = comparison["efectividad"] if comparison else confidence["confianza"]
+    corpus_eff = None if comparison else corpus_effectiveness(
+        deps, model, sc["code"], option["familia"], providencia["secciones"]["cuerpo"], ctx, sc["number"])
+    # En continuación (sin documento real): efectividad de la ruta hasta esta actuación frente al corpus.
+    route_eval = None if comparison or sc["hidden"] else _route_evaluation(deps, sc, corpus, option, corpus_eff, end=is_end)
+    if route_eval:
+        if is_end or sc["ruta"]:
+            confidence = {**confidence, "confianza": route_eval["confianza"], "confianza_actuacion": option["puntaje"],
+                          "base": "media geométrica del sustento de cada actuación de la ruta" + (" y del cierre" if is_end else "")}
+        corpus_eff = route_eval["efectividad"]
+    eff_value = comparison["efectividad"] if comparison else (corpus_eff or {}).get("efectividad")
+    metric = eff_value if eff_value is not None else confidence["confianza"]
+    metric_type = "efectividad" if comparison else ("efectividad_corpus" if eff_value is not None else "confianza")
     result = {
         "causa": sc["number"], "modo": modo, "corte": corte, "fecha_decision": sc["reference"].isoformat(),
         "etapa_corte": model.stage_name(sc["cut_stage"]), "etapa_desbloqueada": model.stage_name(sc["unlocked"]),
@@ -453,14 +608,20 @@ def run(deps: Deps, file: str, modo: str, opcion: str, corte: str | None = None,
         "providencia": providencia,
         "referencia_real": {k: v for k, v in (reference or {}).items() if k != "texto"} or None,
         "texto_real": (reference or {}).get("texto"),
-        "comparacion": comparison, "confianza": confidence,
-        "metrica": {"tipo": "efectividad" if comparison else "confianza", "valor": round(metric, 4),
+        "comparacion": comparison, "confianza": confidence, "efectividad_corpus": corpus_eff,
+        "ruta": route_eval["pasos"] if route_eval else _public_route(sc),
+        "conclusion": ({"tipo": conclusion_type(option["conclusion"]["familia"], option["conclusion"]["actividad"]),
+                        **option["conclusion"]} if is_end else None),
+        "supuesto_ruta": (f"Cada actuación especulada se dicta {HYP_GAP_DAYS} días hábiles después de la anterior, "
+                          "sin impugnación de las partes.") if sc["ruta"] else None,
+        "metrica": {"tipo": metric_type, "valor": round(metric, 4),
                     "umbral": ACCEPTANCE, "aceptada": metric >= ACCEPTANCE},
         "trazabilidad": {"harness": f"{HARNESS_ID}@{HARNESS_VERSION}", "catalogo_hash": catalog_hash(),
                          "documentos": sorted({d["sha256"] for d in sc["state"].docs if d.get("sha256")}),
                          "sin_llm": True},
     }
-    result["trazabilidad"]["resultado_hash"] = _digest({k: result[k] for k in ("causa", "modo", "corte", "opcion", "providencia", "comparacion")})
+    result["trazabilidad"]["resultado_hash"] = _digest({k: result[k] for k in ("causa", "modo", "corte", "opcion", "providencia",
+                                                                              "comparacion", "ruta")})
     if deps.log:
         try:
             deps.log(actor=f"sistema/{HARNESS_ID}", accion="harness_xai",
@@ -470,6 +631,36 @@ def run(deps: Deps, file: str, modo: str, opcion: str, corte: str | None = None,
         except Exception:
             pass
     return result
+
+
+def _route_evaluation(deps: Deps, sc: dict, corpus: Corpus, end_option: dict, end_eff: dict | None,
+                      end: bool = True) -> dict:
+    """Confianza y efectividad de la ruta especulada hasta la opción elegida (el evento FIN, si end)."""
+    model: ProcessModel = sc["model"]
+    steps = []
+    for r in sc["ruta"]:
+        eff = corpus_effectiveness(deps, model, sc["code"], r["familia"], r["_texto"], r["_ctx"], sc["number"])
+        steps.append({**{k: v for k, v in r.items() if not k.startswith("_")},
+                      "efectividad": (eff or {}).get("efectividad"), "referencias": (eff or {}).get("referencias", 0)})
+    scores = [max(s["puntaje"], 0.01) for s in steps] + [max(end_option["puntaje"], 0.01)]
+    confidence = round(math.exp(sum(math.log(v) for v in scores) / len(scores)), 4)
+    families = [s["familia"] for s in steps] + ["fin" if end else end_option["familia"]]
+    traj = corpus.trajectory_similarity(sc["start_stage"], families, sc["number"]) if corpus else None
+    docs = [s["efectividad"] for s in steps if s["efectividad"] is not None]
+    if end_eff and end_eff.get("efectividad") is not None:
+        docs.append(end_eff["efectividad"])
+    parts = {"trayectoria": traj["similitud"] if traj else None,
+             "documental": round(sum(docs) / len(docs), 4) if docs else None}
+    used = [v for v in parts.values() if v is not None]
+    value = round(sum(used) / len(used), 4) if used else None
+    return {"pasos": steps, "confianza": confidence,
+            "efectividad": None if value is None else {
+                "efectividad": value, "componentes": parts,
+                "referencias": sum(s["referencias"] for s in steps) + ((end_eff or {}).get("referencias") or 0),
+                "causas_comparadas": (traj or {}).get("causas_comparadas", 0),
+                "base": ("similitud de la ruta con las trayectorias reales de otras causas desde la misma etapa"
+                         + ("" if end else " (qué parte de la ruta siguieron, en orden)") + " y, cuando existen, de cada providencia con "
+                         "providencias reales del mismo tipo")}}
 
 
 def evaluate(deps: Deps, files: list[str], *, ocr: bool = False) -> dict:

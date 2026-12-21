@@ -57,12 +57,10 @@ function pilotRenderSession(me, mode) {
     return;
   }
   bar.innerHTML = `<span class="wf-session__icon" aria-hidden="true">🛡</span>
-    <div class="wf-session__text"><b id="pilot-user"></b> · <span id="pilot-roles"></span>
-      <span class="wf-session__meta">Sesión verificada en cada solicitud (RS256/JWKS) · modo
-        <b class="wf-ok">${pEsc((mode || 'enforce').toUpperCase())}</b> · los tokens permanecen en el servidor (BFF)</span></div>
+    <div class="wf-session__text"><b id="pilot-user"></b> <span id="pilot-roles" class="wf-session__meta"></span></div>
     <button class="vis-ctrl-btn" onclick="pilotLogout()">Cerrar sesión</button>`;
   document.getElementById('pilot-user').textContent = me.subject;
-  document.getElementById('pilot-roles').textContent = 'rol: ' + ((me.roles || []).join(', ') || 'sin roles');
+  document.getElementById('pilot-roles').textContent = (me.roles || []).join(', ') || 'sin rol';
 }
 
 async function pilotLogout() {
@@ -114,31 +112,22 @@ async function pilotLoadCases() {
 
 // ── Panel de evaluación integrada ────────────────────────────────────
 function pilotPanel() {
-  let panel = document.getElementById('pilot-panel');
-  if (panel) return panel;
-  panel = document.createElement('section');
-  panel.id = 'pilot-panel';
-  panel.className = 'panel';
-  panel.setAttribute('aria-labelledby', 'pilot-title');
-  panel.innerHTML = `
-    <div class="ph">
-      <h2 class="ptitle" id="pilot-title">🤝 Evaluación integrada — agentes, revisión humana y blockchain</h2>
-      <span class="pbadge" id="pilot-badge">Sin evaluar</span>
-    </div>
-    <div class="pbody">
+  const panel = document.getElementById('pilot-panel');
+  if (panel && !panel.dataset.ready) {
+    panel.dataset.ready = '1';
+    panel.innerHTML = `
       <div class="pilot-actions">
+        <span class="pbadge" id="pilot-badge">Sin evaluar</span>
+        <div id="pilot-status" class="wf-status" aria-live="polite"></div>
         <div class="pilot-actions__buttons">
           <button class="vis-ctrl-btn" id="pilot-eval-btn" onclick="pilotEvaluate()">⚙ Evaluar con agentes</button>
           <button class="vis-ctrl-btn" id="pilot-verify-case-btn" onclick="pilotVerifyCase()">🔎 Verificar expediente</button>
           <button class="vis-ctrl-btn" id="pilot-anchor-btn" onclick="pilotAnchorNow()" hidden>⛓ Anclar ahora</button>
         </div>
-        <div id="pilot-status" class="wf-status" aria-live="polite"></div>
       </div>
-      <div id="pilot-result" class="pilot-layout" hidden></div>
-    </div>`;
-  const after = document.getElementById('wf-salud-panel');
-  after.parentNode.insertBefore(panel, after.nextSibling);
-  return panel;
+      <div id="pilot-result" class="pilot-layout" hidden></div>`;
+  }
+  return panel || document.createElement('div');
 }
 
 function pilotSetStatus(text, color) {
@@ -151,20 +140,22 @@ window.pilotOnCase = async function (file) {
   PILOT.evaluation = null;
   const entry = PILOT.cases[file];
   PILOT.caseRef = entry ? entry.case_ref : null;
-  panel.style.display = PILOT.caseRef ? '' : 'none';
-  if (!PILOT.caseRef) return;
+  const integ = document.getElementById('pilot-integrity');
+  if (integ) integ.innerHTML = '<p class="wf-muted">Evalúe la causa en «Evidencia» para registrar y anclar su resultado.</p>';
+  if (!PILOT.caseRef) { panel.innerHTML = '<p class="wf-muted">Esta causa no está registrada en el piloto.</p>'; delete panel.dataset.ready; return; }
+  pilotPanel();
   document.getElementById('pilot-eval-btn').hidden = !pHas('workflow:evaluate');
   document.getElementById('pilot-anchor-btn').hidden = !pHas('integrity:anchor');
   document.getElementById('pilot-result').hidden = true;
   const badge = document.getElementById('pilot-badge');
   badge.textContent = 'Sin evaluar'; badge.style.color = '';
-  pilotSetStatus('Causa ' + PILOT.caseRef + ' (pseudónimo) · consultando evaluaciones previas…');
+  pilotSetStatus('Consultando evaluaciones previas…');
   const { ok, body } = await pFetch('/api/v1/workflow-evaluations?case_ref=' + encodeURIComponent(PILOT.caseRef));
   if (ok && body.items && body.items.length) {
     await pilotShowEvaluation(body.items[0].evaluation_id);
-    pilotSetStatus(body.items.length + ' evaluación(es) registradas para esta causa. Se muestra la más reciente.');
+    pilotSetStatus(body.items.length > 1 ? `Se muestra la más reciente de ${body.items.length} evaluaciones.` : '');
   } else {
-    pilotSetStatus('Esta causa aún no tiene evaluaciones registradas.');
+    pilotSetStatus('Aún no evaluada. «Evaluar con agentes» revisa reglas, documentos y fechas, y registra el resultado en blockchain.');
   }
   const requested = new URLSearchParams(location.search).get('evaluation_id');
   if (requested && /^[0-9a-f-]{36}$/.test(requested)) {
@@ -328,7 +319,8 @@ function pRuleExplanation(x, i) {
 
 function pDocuments(docs) {
   if (!docs || !docs.length) return '<p class="wf-muted">La causa no tiene documentos disponibles en el expediente local. Las reglas se evaluaron solo con las actuaciones estructuradas del SATJE.</p>';
-  return docs.map(d => {
+  const RANK = { 'wf-bad': 0, 'wf-warn': 1, 'wf-ok': 2, 'wf-off': 3 };
+  const rows = docs.map(d => {
     const facts = d.facts || [];
     const ocrFacts = facts.filter(f => (f.details || {}).text_source === 'ocr');
     const cites = facts.filter(f => f.factor === 'legal_citation');
@@ -341,9 +333,12 @@ function pDocuments(docs) {
       return `<span class="xai-term ${cls}" title="${pEsc(f.fragment)}">${pEsc(f.value)}${law && law !== 'COGEP' ? ' · ' + pEsc(law.replace('_', ' ').toLowerCase()) : ''}${isOcr ? ' · OCR por revisar' : ''}</span>`;
     }).join(' ');
     const findings = (d.findings || []).map(f => `<li class="${f.type === 'ERROR' ? 'wf-bad' : 'wf-warn'}">${pEsc(f.type)} · ${pEsc(f.check)} ${f.legal_basis ? '(' + pEsc(f.legal_basis) + ')' : ''} — <span class="wf-muted">${pEsc(f.detail)}</span></li>`).join('');
-    return `<article class="xai-doc">
-      <div class="xai-doc__head"><b>📄 ${pEsc(d.file)}</b>
-        <span class="wf-muted">${pEsc(d.pages ?? '—')}${d.total_pages ? ' / ' + pEsc(d.total_pages) : ''} pág. · acto: ${pEsc(d.act_name || 'no identificado')} · actuación: ${pEsc(d.linked_activity || '—')}</span></div>
+    const flag = dc.status === 'INCONSISTENT' || (d.findings || []).some(f => f.type === 'ERROR') ? 'wf-bad'
+      : ocrFacts.length || (d.findings || []).length ? 'wf-warn' : dc.status === 'CONSISTENT' ? 'wf-ok' : 'wf-off';
+    return [flag, `<details class="xai-doc">
+      <summary><span class="wf-dot ${flag}"></span><b>${pEsc(d.file)}</b>
+        <span class="wf-muted">${pEsc(d.act_name || 'acto no identificado')}${dc.document_value ? ' · ' + pEsc(dc.document_value) : ''}</span>
+        <span class="${CONSIST_CLS[dc.status] || 'wf-off'}">${pEsc(CONSIST_TXT[dc.status] || '')}</span></summary>
       <dl class="wf-kv wf-kv--wrap">${pKv([
         ['Fecha del documento', dc.document_value ? `${dc.document_value} (SATJE: ${dc.satje_value})` : '—'],
         ['Consistencia', CONSIST_TXT[dc.status] || '—'],
@@ -361,8 +356,13 @@ function pDocuments(docs) {
       ${cites.length ? `<div><h4 class="wf-subtitle">Citas normativas detectadas</h4>${citeChips}</div>` : ''}
       ${ocrFacts.length ? `<div><h4 class="wf-subtitle">Indicios OCR · requieren cotejo con la página original</h4><ul class="xai-list">${ocrFacts.map(f => `<li>Página ${pEsc(f.page)} · ${pEsc(f.factor)}: ${pEsc(f.fragment)}</li>`).join('')}</ul></div>` : ''}
       ${findings ? `<div><h4 class="wf-subtitle">Hallazgos</h4><ul class="xai-list">${findings}</ul></div>` : ''}
-    </article>`;
-  }).join('');
+    </details>`];
+  });
+  // Primero los documentos con observaciones; el resto, plegado.
+  const html = rows.map((r, i) => [r, i]).sort((a, b) => (RANK[a[0][0]] - RANK[b[0][0]]) || (a[1] - b[1])).map(([r]) => r[1]);
+  const SHOW = 6;
+  return html.slice(0, SHOW).join('') + (html.length > SHOW
+    ? `<details class="hx-more"><summary>Ver ${html.length - SHOW} documento(s) más</summary>${html.slice(SHOW).join('')}</details>` : '');
 }
 
 function pModels(models) {
@@ -402,51 +402,37 @@ function pilotRenderEvaluation(ev) {
     ? '<p class="wf-muted">Pendiente: debe registrarla un usuario con rol de revisor distinto de quien solicitó la evaluación.</p>' : '';
   const s = ev.summary || {};
 
+  const m = xai.metrics || {};
+  const docs = xai.documents || [];
   box.innerHTML = `
-    <div class="pilot-cols">
-      <section class="wf-card" aria-label="Resultado explicable">
-        <h3 class="wf-subtitle" style="margin:0">Resultado explicable · apoyo, no decisión</h3>
-        <div class="wf-callout" style="--accent:${col}" id="pilot-summary"></div>
-        ${pXaiMetrics(xai.metrics)}
-        <p class="wf-muted">Despliegue cada regla en «Explicación por regla» para ver la norma, los hechos, la evidencia y el cálculo.</p>
-      </section>
-      <div class="pilot-stack">
-        <section class="wf-card review-box" aria-label="Revisión humana">
-          <h3 class="wf-subtitle" style="margin:0">Revisión humana</h3>
-          ${reviews || '<p class="wf-muted">Sin revisión registrada.</p>'}
-          ${reviewHint}
-          ${ev.review_status === 'NOT_REQUIRED' ? '<p class="wf-muted">El motor no exige revisión, pero una confirmación independiente es necesaria para incluir esta causa en Open Data.</p>' : ''}
-          ${canReview ? `<label class="wf-field"><span>Observación del revisor (obligatoria al corregir o rechazar)</span>
-              <textarea id="pilot-review-comment" maxlength="2000"></textarea></label>
-            <div class="review-buttons">
-              <button class="vis-ctrl-btn" onclick="pilotReview('CONFIRMED')">✔ Confirmar</button>
-              <button class="vis-ctrl-btn" onclick="pilotReview('CORRECTED')">✎ Corregir</button>
-              <button class="vis-ctrl-btn" onclick="pilotReview('REJECTED')">✘ Rechazar</button>
-            </div>` : ''}
-        </section>
-        <section class="wf-card" aria-label="Evidencia en blockchain">
-          <h3 class="wf-subtitle" style="margin:0">Evidencia en blockchain</h3>
-          <div id="pilot-proof"><p class="wf-muted">Consultando…</p></div>
-          <button class="vis-ctrl-btn" style="align-self:flex-start" onclick="pilotVerifyRecord()">✔ Verificar explicación y anclaje</button>
-          <div id="pilot-verify" class="wf-status" aria-live="polite"></div>
-        </section>
+    <div class="pilot-summary" style="--accent:${col}">
+      <p id="pilot-summary"></p>
+      <div class="pilot-kpis">
+        <div><b>${pEsc(m.facts_literally_verified ?? '—')}<small>/${pEsc(m.facts ?? '—')}</small></b><span>hechos verificados en los documentos</span></div>
+        <div><b class="${m.date_inconsistent ? 'wf-bad' : ''}">${pEsc(m.date_consistent ?? '—')}<small>/${pEsc((m.date_consistent || 0) + (m.date_inconsistent || 0))}</small></b><span>fechas que coinciden con el SATJE</span></div>
+        <div><b>${pEsc(m.rules_with_norm_text ?? '—')}<small>/${pEsc(m.rules ?? '—')}</small></b><span>reglas con su artículo recuperado</span></div>
       </div>
     </div>
-    <section class="wf-card" aria-label="Explicación por regla">
-      <h3 class="wf-subtitle" style="margin:0">🧠 Explicación por regla (XAI) · norma, hechos, evidencia, cálculo y contrafactual</h3>
-      <div class="xai-rules">${explanations}</div>
+    <section class="pilot-block" aria-label="Revisión humana">
+      <h3 class="wfx-label">Revisión humana</h3>
+      ${reviews || '<p class="wf-muted">Sin revisión registrada.</p>'}
+      ${reviewHint}
+      ${canReview ? `<label class="wf-field"><span>Observación (obligatoria al corregir o rechazar)</span>
+          <textarea id="pilot-review-comment" maxlength="2000"></textarea></label>
+        <div class="review-buttons">
+          <button class="vis-ctrl-btn" onclick="pilotReview('CONFIRMED')">✔ Confirmar</button>
+          <button class="vis-ctrl-btn" onclick="pilotReview('CORRECTED')">✎ Corregir</button>
+          <button class="vis-ctrl-btn" onclick="pilotReview('REJECTED')">✘ Rechazar</button>
+        </div>` : ''}
     </section>
-    <section class="wf-card" aria-label="Evidencia documental">
-      <h3 class="wf-subtitle" style="margin:0">📄 Evidencia documental · extracción con página y fragmento verificados</h3>
-      <div class="xai-docs">${pDocuments(xai.documents)}</div>
+    <section class="pilot-block" aria-label="Documentos">
+      <h3 class="wfx-label">Documentos (${docs.length})</h3>
+      <div class="xai-docs">${pDocuments(docs)}</div>
     </section>
-    <section class="wf-card" aria-label="Orquestación de agentes">
-      <h3 class="wf-subtitle" style="margin:0">Orquestación determinista de agentes · secuencia fija</h3>
-      <div class="agent-steps">${agents}</div>
-    </section>
-    <div class="pilot-cols">
-      <section class="wf-card" aria-label="Huellas criptográficas">
-        <h3 class="wf-subtitle" style="margin:0">Huellas criptográficas y trazabilidad</h3>
+    <div class="wfx-more">
+      <details><summary>Explicación por regla</summary><div class="wfx-more__body xai-rules">${explanations}</div></details>
+      <details><summary>Agentes, huellas y modelos</summary><div class="wfx-more__body">
+        <div class="agent-steps">${agents}</div>
         <dl class="wf-kv">${pKv([
           ['Entrada', pShort(ev.input_hash), ev.input_hash],
           ['Conocimiento', pShort(ev.knowledge_hash), ev.knowledge_hash],
@@ -456,22 +442,20 @@ function pilotRenderEvaluation(ev) {
           ['Solicitada por', ev.requested_by],
           ['Fecha', pDate(ev.created_at), ev.created_at],
         ])}</dl>
-      </section>
-      <section class="wf-card" aria-label="Registro de modelos">
-        <h3 class="wf-subtitle" style="margin:0">Registro de modelos y componentes de IA</h3>
-        ${pModels(xai.models)}
-      </section>
-    </div>
-    <section class="wf-card" aria-label="Consulta normativa">
-      <h3 class="wf-subtitle" style="margin:0">🔎 Consulta normativa del COGEP (recuperación explicable)</h3>
-      <div class="xai-search">
-        <label class="wf-field"><span>Pregunta o referencia (por ejemplo: «término para contestar la demanda» o «Art. 333»)</span>
-          <input id="pilot-legal-q" type="search" maxlength="200" onkeydown="if(event.key==='Enter')pilotLegalSearch()"></label>
-        <button class="vis-ctrl-btn" onclick="pilotLegalSearch()">Buscar</button>
-      </div>
-      <div id="pilot-legal-results" class="xai-list" aria-live="polite"></div>
-    </section>`;
+        ${pModels(xai.models)}</div></details>
+      <details><summary>Consultar el COGEP</summary><div class="wfx-more__body">
+        <div class="xai-search">
+          <label class="wf-field"><span>Pregunta o artículo (p. ej. «término para contestar la demanda» o «Art. 333»)</span>
+            <input id="pilot-legal-q" type="search" maxlength="200" onkeydown="if(event.key==='Enter')pilotLegalSearch()"></label>
+          <button class="vis-ctrl-btn" onclick="pilotLegalSearch()">Buscar</button>
+        </div>
+        <div id="pilot-legal-results" class="xai-list" aria-live="polite"></div></div></details>
+    </div>`;
   document.getElementById('pilot-summary').textContent = s.summary || 'Sin resumen.';
+  const integ = document.getElementById('pilot-integrity');
+  if (integ) integ.innerHTML = `<div id="pilot-proof"><p class="wf-muted">Consultando…</p></div>
+    <div class="hx-actions"><button class="vis-ctrl-btn" onclick="pilotVerifyRecord()">✔ Verificar explicación y anclaje</button></div>
+    <div id="pilot-verify" class="wf-status" aria-live="polite"></div>`;
   pilotLoadProof(ev.integrity_record_id);
 }
 
@@ -489,10 +473,7 @@ async function pilotLegalSearch() {
       <blockquote class="xai-quote">${pEsc(r.excerpt)}</blockquote></div>`).join('') || '<p class="wf-muted">Sin resultados.</p>';
 }
 
-function pilotTechChain(text, cls) {
-  const el = document.getElementById('wf-tech-bc-state');
-  if (el) { el.textContent = text; el.className = cls || 'wf-muted'; }
-}
+function pilotTechChain() { /* la integridad se muestra en su pestaña */ }
 
 async function pilotLoadProof(recordId) {
   const el = document.getElementById('pilot-proof');
@@ -500,13 +481,14 @@ async function pilotLoadProof(recordId) {
   const { ok, body } = await pFetch('/api/v1/integrity/records/' + encodeURIComponent(recordId) + '/proof');
   if (!ok) { el.innerHTML = '<p class="wf-muted">Sin acceso a la prueba de integridad.</p>'; return; }
   if (body.status !== 'ANCHORED') {
-    el.innerHTML = `<p><span class="wf-chip wf-warn">${pEsc(body.status)}</span></p>
-      <p class="wf-muted">El trabajador agrupa los registros en un lote Merkle y los envía a la red. El estado se actualiza automáticamente.</p>`;
+    el.innerHTML = `<p class="hx-text"><span class="wf-chip wf-warn">${pEsc(body.status)}</span> En cola para anclarse en la red; se actualiza solo.</p>`;
     pilotTechChain('Evidencia pendiente de anclaje (' + body.status + ').', 'wf-warn');
     setTimeout(() => { if (PILOT.evaluation && PILOT.evaluation.integrity_record_id === recordId) pilotLoadProof(recordId); }, 6000);
     return;
   }
-  el.innerHTML = `<p><span class="wf-chip wf-ok">✔ ANCLADA</span></p>
+  el.innerHTML = `<p class="hx-text"><span class="wf-chip wf-ok">✔ Anclada</span>
+      en el bloque ${pEsc(body.block_number)} de ${body.backend === 'fabric' ? 'Hyperledger Fabric' : 'Besu'}: el resultado de la evaluación no puede alterarse sin que se detecte.</p>
+    <details class="hx-more"><summary>Datos del anclaje</summary>
     <dl class="wf-kv">${pKv([
       ['Red', body.backend === 'fabric' ? 'Hyperledger Fabric · Raft · canal ' + body.channel : 'Besu QBFT · cadena ' + body.chain_id],
       ['Bloque', body.block_number],
@@ -516,10 +498,10 @@ async function pilotLoadProof(recordId) {
       ['Contrato', pShort(body.contract_address), body.contract_address],
       ['Testigo', body.witness_status || 'PENDING'],
       ['Esquema del registro', body.record_schema_version === 2 ? 'S7 · JCS · sal de 32 bytes' : 'Versión anterior conservada'],
-    ])}</dl><p class="wf-muted">El recibo del testigo permite comprobar la raíz por separado. Un testigo local de laboratorio no aporta independencia institucional.</p>
-    <button class="vis-ctrl-btn" onclick="pilotExportProof()">Descargar prueba verificable</button>
-    <button class="vis-ctrl-btn" onclick="pilotShowTrace()">Ver procedencia del registro</button>
-    <div id="pilot-record-trace" class="wf-muted"></div>`;
+    ])}</dl><p class="wf-muted">Testigo local de laboratorio: no aporta independencia institucional.</p>
+    <div class="hx-actions"><button class="vis-ctrl-btn" onclick="pilotExportProof()">Descargar prueba</button>
+    <button class="vis-ctrl-btn" onclick="pilotShowTrace()">Ver procedencia</button></div>
+    <div id="pilot-record-trace" class="wf-muted"></div></details>`;
   pilotTechChain(`Evidencia anclada en el bloque ${body.block_number} (${body.backend === 'fabric' ? 'Fabric' : 'Besu'}).`, 'wf-ok');
 }
 
