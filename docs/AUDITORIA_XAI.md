@@ -1,5 +1,7 @@
 # Auditoría e implementación de XAI
 
+> **Nota del 29-12-2026:** esta auditoría es anterior a la redacción de providencias vía API del Harness XAI. Lo que dice sobre la ausencia de LLM sigue siendo válido para la evaluación; la redacción se describe en [XAI_IMPLEMENTACION.md, sección 9](XAI_IMPLEMENTACION.md#9-harness-xai-redacción-de-la-providencia-vía-api).
+
 Fecha de cierre: 17-11-2026. Alcance: arquitectura del repositorio, módulo 06, motor COGEP, análisis documental, API, interfaz, persistencia, revisión humana, integridad y pruebas. Se conservaron los cambios locales preexistentes. No se modificó el Plan TIC ni se incorporaron modelos externos.
 
 ## Dictamen

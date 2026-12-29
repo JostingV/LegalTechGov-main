@@ -3,6 +3,6 @@
   "reglas": [
     {"usuario": "juez.demo", "numeros": ["01333202200577", "07333202200086", "07333202200092", "09U02202300439"]},
     {"usuario": "juez.demo", "proceso": "141", "desde": 0, "cantidad": 16},
-    {"usuario": "juez2.demo", "proceso": "141", "desde": 30, "cantidad": 12}
+    {"usuario": "juez2.demo", "proceso": "141", "desde": 16, "cantidad": 12}
   ]
 }

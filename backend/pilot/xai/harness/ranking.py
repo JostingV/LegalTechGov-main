@@ -480,6 +480,8 @@ def why(option: dict, best: dict, model_code: str) -> str:
         parts.append(f"Indicio documental en «{option['indicios'][0]['documento']}»: «{option['indicios'][0]['fragmento']}».")
     if option is best or option["nodeId"] == best["nodeId"]:
         parts.insert(0, "Es la opción mejor sustentada entre las disponibles.")
+    elif option.get("posicion") is None:          # elegida fuera del orden del flujo (etapa posterior)
+        parts.insert(0, f"Está fuera del orden del flujo; la mejor sustentada en este punto es «{best['actividad']}».")
     else:
         parts.insert(0, f"Ocupa la posición {option['posicion']}; la mejor sustentada es «{best['actividad']}» "
                         f"({best['puntaje']:.0%} frente a {option['puntaje']:.0%}).")

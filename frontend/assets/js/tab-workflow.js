@@ -7,7 +7,11 @@ const WF_PALETTE = ['#00e5ff','#a855f7','#10e98c','#ffc947','#ff4d6d','#6366f1',
 let wfState = { scale:1, tx:0, ty:0, data:null, drag:null, salud:null,
                 show:{ lanes:true, labels:true, notes:true },
                 highlight:null,     // Set of node ids traversed by the selected causa
-                causa:null };       // { juicio, label, seqByNode, actsByNode, totalPasos }
+                causa:null,         // { juicio, label, seqByNode, actsByNode, totalPasos, walk, walkI, avance }
+                anim:null,          // animación de la vista en curso (requestAnimationFrame)
+                walkId:null,        // actividad de la actuación elegida con ◀ ▶
+                flash:null,         // actividades resaltadas un momento por «Ver» (Set)
+                max:false };        // diagrama ampliado a toda la pantalla
 
 
 
@@ -40,6 +44,8 @@ function renderWorkflow(wf){
     ? { node:'#0d1525', box:'#0a1124', t1:'#e8f0ff', t2:'#7a8db0', edge:'#5a6b8c', pill:'#0a1020' }
     : { node:'#ffffff', box:'#ffffff', t1:'#1a2438', t2:'#5a6b88', edge:'#9aa8c0', pill:'#ffffff' };
   const GOLD='#ffc947', GREEN='#10e98c', ROSE='#ff4d6d', CYAN='#00e5ff';
+  // Tinta de lo ya realizado: negro en el tema claro; en el oscuro, casi blanco (el negro no se vería).
+  const INK = isDark ? '#f1f5f9' : '#000', INK_ON = isDark ? '#0a0f1d' : '#fff';
 
   const nodeById = {};
   wf.nodes.forEach(n=>nodeById[n.id]=n);
@@ -65,6 +71,17 @@ function renderWorkflow(wf){
               fill="${col}">${wfEsc(g.label)}</text>
       </g>`;
     });
+    // Cuadrícula inferior: actividades sin etapa. Pueden ocurrir en cualquier etapa y no la cambian.
+    const gb = wfGridBox(wf);
+    if(gb){
+      const lbl='ACTIVIDADES DE APOYO · NO CAMBIAN DE ETAPA', pw=Math.min(gb.w*0.9, 700);
+      lanes += `<g class="wf-grid-band">
+        <rect x="${gb.x}" y="${gb.y}" width="${gb.w}" height="${gb.h}" rx="18"
+              fill="${C.t2}" fill-opacity="0.04" stroke="${C.t2}" stroke-opacity="0.6" stroke-width="3" stroke-dasharray="4 9"/>
+        <rect x="${gb.x+gb.w/2-pw/2}" y="${gb.y-20}" width="${pw}" height="40" rx="8" fill="${C.pill}" stroke="${C.t2}" stroke-opacity="0.6"/>
+        <text x="${gb.x+gb.w/2}" y="${gb.y+9}" text-anchor="middle" font-family="${FUI}" font-size="26" font-weight="700" fill="${C.t2}">${lbl}</text>
+      </g>`;
+    }
   }
 
   // ── Causa overlay: which nodes were traversed ──
@@ -83,10 +100,9 @@ function renderWorkflow(wf){
     const pts=[p0, ...verts, pN];
     const d = 'M '+pts.map(p=>`${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' L ');
     const onPath = hlActive && HL.has(f.source) && HL.has(f.target);
-    const eStroke = onPath ? '#000' : C.edge;
+    const eStroke = onPath ? INK : C.edge;
     const eW = onPath ? 3.4 : 2.2;
-    const eOp = (hlActive && !onPath) ? 0.25 : 1;
-    edges += `<path d="${d}" fill="none" stroke="${eStroke}" stroke-width="${eW}" opacity="${eOp}" marker-end="url(#wf-arrow${onPath?'-hl':''})"/>`;
+    edges += `<path d="${d}" fill="none" stroke="${eStroke}" stroke-width="${eW}" marker-end="url(#wf-arrow${onPath?'-hl':''})"/>`;
     if(onPath){
       // flujo direccional animado, coloreado por el estado COGEP del nodo destino
       const al = (wfState.salud && wfState.salud.node_alerts) ? wfState.salud.node_alerts[f.target] : null;
@@ -107,18 +123,29 @@ function renderWorkflow(wf){
   });
 
   // ── Nodes ──
-  const hxOn = typeof hxActive==='function' && hxActive();   // Harness XAI: punto de decisión
+  const hxOn = typeof hxActive==='function' && hxActive();   // IA explicable: punto de decisión
   const seqByNode = hxOn ? hxSeqByNode() : ((wfState.causa&&wfState.causa.seqByNode) || {});
-  const seqBadge = (n)=>{
+  // Número de paso: píldora de tinta; las actuaciones aceptadas en la ruta de Continuar, solo contorneadas.
+  const seqBadge = (n, hyp)=>{
     if(!hlActive || !HL.has(n.id)) return '';
     const arr=seqByNode[n.id]||[];
     if(!arr.length) return '';
     const txt = arr.length<=3 ? arr.join('·') : (arr[0]+'…'+arr[arr.length-1]);
     const w = 18 + txt.length*8.5;
-    const bg = hxOn && hxIsHyp(n.id) ? hxHypColor() : '#000';
     return `<g>
-      <rect x="${(n.x-8).toFixed(1)}" y="${(n.y-12).toFixed(1)}" width="${w.toFixed(1)}" height="24" rx="12" fill="${bg}"/>
-      <text x="${(n.x-8+w/2).toFixed(1)}" y="${(n.y+4).toFixed(1)}" text-anchor="middle" font-family="${FMONO}" font-size="13" font-weight="700" fill="#fff">${wfEsc(txt)}</text>
+      <rect x="${(n.x-8).toFixed(1)}" y="${(n.y-12).toFixed(1)}" width="${w.toFixed(1)}" height="24" rx="12" fill="${hyp?C.pill:INK}" stroke="${INK}" stroke-width="2"/>
+      <text x="${(n.x-8+w/2).toFixed(1)}" y="${(n.y+4).toFixed(1)}" text-anchor="middle" font-family="${FMONO}" font-size="13" font-weight="700" fill="${hyp?INK:INK_ON}">${wfEsc(txt)}</text>
+    </g>`;
+  };
+  // Actividad repetida: «×8» en la esquina inferior derecha.
+  const repBadge = (n)=>{
+    if(!hlActive || !HL.has(n.id)) return '';
+    const k=(seqByNode[n.id]||[]).length;
+    if(k<2) return '';
+    const txt='×'+k, w=18+txt.length*9, x=n.x+n.w-w+10, y=n.y+n.h-12;
+    return `<g><title>Se repitió ${k} veces</title>
+      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w}" height="26" rx="13" fill="${C.pill}" stroke="${INK}" stroke-width="2.5"/>
+      <text x="${(x+w/2).toFixed(1)}" y="${(y+18).toFixed(1)}" text-anchor="middle" font-family="${FMONO}" font-size="15" font-weight="700" fill="${INK}">${txt}</text>
     </g>`;
   };
   // ── Alertas COGEP por nodo (razonador): anillo pulsante + etiqueta ──
@@ -139,47 +166,43 @@ function renderWorkflow(wf){
     </g>`;
   };
 
+  // Lo ya realizado: borde de tinta y número de paso. El resto se ve normal (sin atenuar ni
+  // colores de recomendación); la actividad elegible solo cambia el cursor y se resalta al pasar.
   wf.nodes.forEach(n=>{
     const hit = hlActive && HL.has(n.id);
-    const ho = hxOn ? hxOptionOf(n.id) : null;   // opción elegible del Harness XAI
-    const dim = ho ? 1 : (hxOn ? (hit ? 1 : 0.22) : (hlActive && !hit ? 0.30 : 1));   // fade non-traversed nodes
-    const clickable = (hit || ho) ? ' wf-hit' : '';
+    const pick = hxOn && typeof hxPick==='function' ? hxPick(n.id) : null;
+    const cls = `wf-node${hit?' wf-hit':''}${pick && pick.grupo!=='transversal'?' hx-pick':''}`;
     if(n.kind==='event'){
       const isStart = (n.eventType||'').toLowerCase()==='start';
-      const col = ho ? hxColor(ho) : (isStart? GREEN:ROSE);
+      const col = isStart? GREEN:ROSE;
       const cx=n.x+n.w/2, cy=n.y+n.h/2, r=Math.min(n.w,n.h)/2;
-      // En el harness el FIN siempre se puede abrir: si no está disponible, explica qué falta.
+      // Con la IA activa el FIN siempre se puede abrir: redacta el cierre o explica qué falta.
       const endHx = hxOn && !isStart;
-      const evDim = endHx && !ho ? 0.55 : dim;
-      nodes += `<g class="wf-node${clickable}${ho?' hx-opt-node':''}" data-id="${n.id}" opacity="${evDim}"${endHx?' style="cursor:pointer"':''}>
-        <circle cx="${cx}" cy="${cy}" r="${r}" fill="${hit?'#000':col}" fill-opacity="${hit?0.10:(ho?0.22:0.16)}"
-                stroke="${hit?'#000':col}" stroke-width="${hit?6:(ho?7:(isStart?3:4))}"${ho&&ho.procede===false?' stroke-dasharray="9 6"':''}/>
+      nodes += `<g class="${cls}" data-id="${n.id}"${endHx?' style="cursor:pointer"':''}>
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="${hit?INK:col}" fill-opacity="${hit?0.10:0.16}"
+                stroke="${hit?INK:col}" stroke-width="${hit?6:(isStart?3:4)}"/>
         <text x="${cx}" y="${cy+5}" text-anchor="middle" font-family="${FUI}"
-              font-size="15" font-weight="700" fill="${hit?'#000':col}">${isStart?'INICIO':'FIN'}</text>
-        ${seqBadge(n)}
+              font-size="15" font-weight="700" fill="${hit?INK:col}">${isStart?'INICIO':'FIN'}</text>
+        ${seqBadge(n, false)}
         ${alertBadge(n)}
-        ${ho ? hxNodeBadge(n, ho, FMONO) : ''}
       </g>`;
     } else {
-      const hyp = hxOn && !ho && hxIsHyp(n.id);       // actuación especulada en la ruta
-      const col = ho ? hxColor(ho) : hyp ? hxHypColor() : (stageColor[n.stage] || CYAN);
+      const hyp = hit && hxOn && hxIsHyp(n.id);       // solo actuaciones aceptadas en la ruta de Continuar
+      const col = stageColor[n.stage] || CYAN;
       const lines = wfWrap(n.label, 20, 4);
       const lh=17;
       const startY = n.y + n.h/2 - ((lines.length-1)*lh)/2;
-      const txtFill = hit && !(hxOn && hxIsHyp(n.id)) ? '#000' : C.t1;
       const tspans = lines.map((ln,i)=>
         `<text x="${n.x+n.w/2}" y="${(startY+i*lh+5).toFixed(1)}" text-anchor="middle"
-               font-family="${FUI}" font-size="15" font-weight="${hit?700:400}" fill="${txtFill}">${wfEsc(ln)}</text>`).join('');
-      const dash = ho && ho.procede===false ? ' stroke-dasharray="9 6"' : '';
-      const ink = hit && !hyp;
-      nodes += `<g class="wf-node${clickable}${ho?' hx-opt-node':''}" data-id="${n.id}" opacity="${dim}" style="cursor:pointer">
+               font-family="${FUI}" font-size="15" font-weight="${hit?700:400}" fill="${hit?INK:C.t1}">${wfEsc(ln)}</text>`).join('');
+      nodes += `<g class="${cls}" data-id="${n.id}" style="cursor:pointer">
         <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="12"
-              fill="${ink?'#111':((ho||hyp)?col:C.node)}" fill-opacity="${ink?0.08:(hyp?0.16:(ho?0.10:1))}" stroke="${ink?'#000':col}" stroke-width="${ink?5:(hyp?5:(ho?4:2.5))}"${hyp?' stroke-dasharray="14 6"':dash}/>
-        <rect x="${n.x}" y="${n.y}" width="6" height="${n.h}" rx="3" fill="${ink?'#000':col}"/>
+              fill="${hit?INK:C.node}" fill-opacity="${hit?0.06:1}" stroke="${hit?INK:col}" stroke-width="${hit?5:2.5}"${hyp?' stroke-dasharray="14 6"':''}/>
+        <rect x="${n.x}" y="${n.y}" width="6" height="${n.h}" rx="3" fill="${hit?INK:col}"/>
         ${tspans}
-        ${seqBadge(n)}
+        ${seqBadge(n, hyp)}
+        ${repBadge(n)}
         ${alertBadge(n)}
-        ${ho ? hxNodeBadge(n, ho, FMONO) : ''}
       </g>`;
     }
   });
@@ -205,7 +228,7 @@ function renderWorkflow(wf){
         <path d="M 0 1 L 9 5 L 0 9 z" fill="${C.edge}"/>
       </marker>
       <marker id="wf-arrow-hl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-        <path d="M 0 1 L 9 5 L 0 9 z" fill="#000"/>
+        <path d="M 0 1 L 9 5 L 0 9 z" fill="${INK}"/>
       </marker>
     </defs>
     <g id="wf-root">
@@ -213,6 +236,7 @@ function renderWorkflow(wf){
       <g id="wf-notes">${notes}</g>
       <g id="wf-edges">${edges}</g>
       <g id="wf-nodes">${nodes}</g>
+      <g id="wf-marks"></g>
     </g>`;
 
   // legend
@@ -227,7 +251,32 @@ function renderWorkflow(wf){
   }
 
   wfBindNodeTips();
+  wfMarks();
   wfApplyTransform();
+}
+
+// Recuadro de la cuadrícula de apoyo: actividades sin etapa (sin los eventos «NO APLICA»).
+function wfGridBox(wf){
+  const ns=(wf.nodes||[]).filter(n=>n.kind!=='event' && !n.stage && !/^\s*NO APLICA/i.test(n.label||''));
+  if(!ns.length) return null;
+  const x0=Math.min(...ns.map(n=>n.x)), y0=Math.min(...ns.map(n=>n.y));
+  const x1=Math.max(...ns.map(n=>n.x+n.w)), y1=Math.max(...ns.map(n=>n.y+n.h));
+  return { x:x0-24, y:y0-36, w:(x1-x0)+48, h:(y1-y0)+60 };
+}
+
+// Marcas sobre el diagrama, sin volver a dibujarlo: la actuación elegida con ◀ ▶ y las resaltadas por «Ver».
+function wfMarks(){
+  const g=document.getElementById('wf-marks'), wf=wfState.data;
+  if(!g || !wf) return;
+  const byId={}; (wf.nodes||[]).forEach(n=>{ byId[n.id]=n; });
+  let h='';
+  (wfState.flash ? [...wfState.flash] : []).forEach(id=>{
+    const n=byId[id];
+    if(n) h+=`<rect class="wf-mark wf-mark--flash" x="${n.x-12}" y="${n.y-12}" width="${n.w+24}" height="${n.h+24}" rx="18"/>`;
+  });
+  const w=byId[wfState.walkId];
+  if(w) h+=`<rect class="wf-mark wf-mark--walk" x="${w.x-16}" y="${w.y-16}" width="${w.w+32}" height="${w.h+32}" rx="20"/>`;
+  g.innerHTML=h;
 }
 
 function wfApplyTransform(){
@@ -244,10 +293,11 @@ function wfApplyData(wf){
   }
   pendingWf = wf;
   // changing the diagram invalidates any causa overlay
-  wfState.highlight=null;
+  wfState.highlight=null; wfState.causa=null; wfState.walkId=null; wfState.flash=null;
   if(typeof hxReset==='function') hxReset();
   const csel=document.getElementById('wf-causa'); if(csel) csel.value='';
   setTxt('wf-causa-info','');
+  wfAvance(null); wfPaintWalk();
   setTxt('wf-proc-name', wf.codigo ? `${wf.codigo} · ${wf.nombre}` : (wf.nombre||''));
   setTxt('wf-badge',     wf.nombre || 'WORKFLOW');
   setTxt('wf-hash',      wf.hash ? wf.hash.slice(0,8)+'…' : '—');
@@ -302,39 +352,172 @@ async function wfFetch(file, row, label){
   }catch(e){ console.error('wfFetch', e); if(empty) empty.textContent='Error cargando '+label; }
 }
 
-function wfFit(){
-  const wf=wfState.data; const wrap=document.getElementById('wf-canvas-wrap');
-  if(!wf||!wrap) return;
-  const cw=wrap.clientWidth, ch=wrap.clientHeight;
-  const pad=80;
-  const wW=(wf.bbox.maxX-wf.bbox.minX)+pad*2;
-  const wH=(wf.bbox.maxY-wf.bbox.minY)+pad*2;
-  const sc=Math.min(cw/wW, ch/wH);
-  wfState.scale=sc;
-  wfState.tx = (cw - wW*sc)/2 - (wf.bbox.minX-pad)*sc;
-  wfState.ty = (ch - wH*sc)/2 - (wf.bbox.minY-pad)*sc;
-  wfApplyTransform();
+// ── Vista del diagrama: encuadres animados y límites para no perder el flujo ──
+// Escala mínima con letra legible: el texto de las actividades mide 15 unidades (15 × 0,72 ≈ 11 px).
+const WF_READ = 0.72, WF_MAX_SCALE = 2.4, WF_FIT_PAD = 24;
+const wfReduceMotion = ()=> !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+function wfCanvasSize(){
+  const w=document.getElementById('wf-canvas-wrap');
+  return w && w.clientWidth ? { cw:w.clientWidth, ch:w.clientHeight } : null;
+}
+function wfNodeById(id){ return ((wfState.data&&wfState.data.nodes)||[]).find(n=>n.id===id) || null; }
+// Vista centrada en el punto (cx, cy) del diagrama, a la escala sc.
+function wfViewAt(cx, cy, sc){
+  const s=wfCanvasSize(); if(!s) return null;
+  return { scale:sc, tx:s.cw/2-cx*sc, ty:s.ch/2-cy*sc };
+}
+// Vista que encuadra un rectángulo del diagrama {x0,y0,x1,y1} con un margen.
+function wfViewBox(b, pad){
+  const s=wfCanvasSize(); if(!s) return null;
+  const sc=Math.min(s.cw/((b.x1-b.x0)+pad*2), s.ch/((b.y1-b.y0)+pad*2));
+  return wfViewAt((b.x0+b.x1)/2, (b.y0+b.y1)/2, sc);
+}
+// Zona libre del lienzo: sin la barra «paso a paso» de abajo (medida del DOM). Los demás controles
+// están fuera del lienzo, en la barra de arriba.
+function wfSafe(){
+  const w=document.getElementById('wf-canvas-wrap'), s=wfCanvasSize(); if(!w || !s) return null;
+  const r0=w.getBoundingClientRect();
+  const t=12; let b=12;
+  const walk=document.getElementById('wf-walk');
+  if(walk && !walk.hidden){ const r=walk.getBoundingClientRect(); if(r.height) b=Math.max(b, r0.bottom-r.top+8); }
+  return { l:16, r:16, t, b, w:s.cw-32, h:Math.max(80, s.ch-t-b) };
+}
+// Como wfViewBox/wfViewAt, pero dentro de la zona libre.
+function wfViewBoxSafe(b, pad){
+  const z=wfSafe(); if(!z) return wfViewBox(b, pad);
+  const sc=Math.min(z.w/((b.x1-b.x0)+pad*2), z.h/((b.y1-b.y0)+pad*2));
+  return wfViewAtSafe((b.x0+b.x1)/2, (b.y0+b.y1)/2, sc);
+}
+function wfViewAtSafe(cx, cy, sc){
+  const z=wfSafe(); if(!z) return wfViewAt(cx, cy, sc);
+  return { scale:sc, tx:z.l+z.w/2-cx*sc, ty:z.t+z.h/2-cy*sc };
+}
+function wfAllBox(){ const b=wfState.data.bbox; return { x0:b.minX, y0:b.minY, x1:b.maxX, y1:b.maxY }; }
+function wfNodesBox(ids){
+  const ns=ids.map(wfNodeById).filter(Boolean);
+  if(!ns.length) return null;
+  return { x0:Math.min(...ns.map(n=>n.x)), y0:Math.min(...ns.map(n=>n.y)),
+           x1:Math.max(...ns.map(n=>n.x+n.w)), y1:Math.max(...ns.map(n=>n.y+n.h)) };
+}
+// Límites: no se aleja más que «Ver todo» ni se acerca sin fin, y el flujo ocupa siempre al menos la mitad
+// del lienzo a lo ancho y a lo alto (dentro del flujo se puede ir a cualquier parte).
+function wfClampView(v){
+  const s=wfCanvasSize(); if(!s || !wfState.data) return v;
+  const fit=wfViewBox(wfAllBox(), WF_FIT_PAD);
+  v.scale=Math.max(fit.scale*0.85, Math.min(WF_MAX_SCALE, v.scale));
+  const b=wfAllBox();
+  const keepX=Math.min(s.cw*0.5, (b.x1-b.x0)*v.scale), keepY=Math.min(s.ch*0.5, (b.y1-b.y0)*v.scale);
+  const x0=b.x0*v.scale+v.tx, x1=b.x1*v.scale+v.tx, y0=b.y0*v.scale+v.ty, y1=b.y1*v.scale+v.ty;
+  if(x1<keepX) v.tx+=keepX-x1; else if(x0>s.cw-keepX) v.tx-=x0-(s.cw-keepX);
+  if(y1<keepY) v.ty+=keepY-y1; else if(y0>s.ch-keepY) v.ty-=y0-(s.ch-keepY);
+  return v;
+}
+// Aplica una vista; con animación, la escala cambia de forma geométrica y el centro de forma lineal.
+function wfSetView(v, ms){
+  if(!v) return;
+  v=wfClampView({ ...v });
+  if(wfState.anim){ cancelAnimationFrame(wfState.anim); wfState.anim=null; }
+  const s=wfCanvasSize();
+  if(!ms || !s || wfReduceMotion()){ wfState.scale=v.scale; wfState.tx=v.tx; wfState.ty=v.ty; wfApplyTransform(); return; }
+  const a={ scale:wfState.scale, cx:(s.cw/2-wfState.tx)/wfState.scale, cy:(s.ch/2-wfState.ty)/wfState.scale };
+  const b={ scale:v.scale, cx:(s.cw/2-v.tx)/v.scale, cy:(s.ch/2-v.ty)/v.scale };
+  const t0=performance.now(), ease=t=>(t<.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2);
+  const step=now=>{
+    const t=Math.min(1,(now-t0)/ms), e=ease(t);
+    const sc=a.scale*Math.pow(b.scale/a.scale, e), cx=a.cx+(b.cx-a.cx)*e, cy=a.cy+(b.cy-a.cy)*e;
+    wfState.scale=sc; wfState.tx=s.cw/2-cx*sc; wfState.ty=s.ch/2-cy*sc; wfApplyTransform();
+    wfState.anim = t<1 ? requestAnimationFrame(step) : null;
+  };
+  wfState.anim=requestAnimationFrame(step);
 }
 
+function wfFit(animate){
+  if(!wfState.data || !wfCanvasSize()) return;
+  wfSetView(wfViewBox(wfAllBox(), WF_FIT_PAD), animate ? 420 : 0);
+}
 function wfZoom(factor){
-  const wrap=document.getElementById('wf-canvas-wrap'); if(!wrap) return;
-  const cx=wrap.clientWidth/2, cy=wrap.clientHeight/2;
-  wfZoomAt(factor, cx, cy);
+  const s=wfCanvasSize(); if(!s) return;
+  const cx=(s.cw/2-wfState.tx)/wfState.scale, cy=(s.ch/2-wfState.ty)/wfState.scale;
+  wfSetView(wfViewAt(cx, cy, wfState.scale*factor), 220);
 }
 function wfZoomAt(factor, px, py){
-  const ns=Math.max(0.05, Math.min(4, wfState.scale*factor));
-  const k=ns/wfState.scale;
-  wfState.tx = px - (px - wfState.tx)*k;
-  wfState.ty = py - (py - wfState.ty)*k;
-  wfState.scale=ns;
-  wfApplyTransform();
+  const v={ scale:wfState.scale*factor };
+  const fit=wfViewBox(wfAllBox(), WF_FIT_PAD);
+  v.scale=Math.max(fit.scale*0.85, Math.min(WF_MAX_SCALE, v.scale));
+  const k=v.scale/wfState.scale;
+  v.tx=px-(px-wfState.tx)*k; v.ty=py-(py-wfState.ty)*k;
+  wfSetView(v, 0);
+}
+// Encuadra actividades. Si para verlas todas la letra quedaría ilegible (minScale), se acerca a
+// la indicada en «focus» (la actuación más reciente) y deja a su izquierda lo anterior del recorrido.
+function wfFrameIds(ids, opts){
+  opts=opts||{};
+  const box=wfNodesBox(ids), z=wfSafe();
+  if(!box || !z) return wfFit(true);
+  let v=wfViewBoxSafe(box, 40);
+  v.scale=Math.min(v.scale, opts.maxScale||1.05);
+  if(opts.minScale && v.scale<opts.minScale){
+    const sc=opts.minScale, f=wfNodeById(opts.focus);
+    if(f){
+      // Lo más centrado posible en el grupo, sin que la actividad enfocada salga de la zona libre (margen 30 px).
+      const fx=f.x+f.w/2, fy=f.y+f.h/2;
+      const hx=Math.max(0, z.w/2/sc-f.w/2-30/sc), hy=Math.max(0, z.h/2/sc-f.h/2-30/sc);
+      const cx=Math.max(fx-hx, Math.min(fx+hx, fx-(z.w*0.18)/sc));
+      const cy=Math.max(fy-hy, Math.min(fy+hy, (box.y0+box.y1)/2));
+      v=wfViewAtSafe(cx, cy, sc);
+    } else v=wfViewAtSafe((box.x0+box.x1)/2, (box.y0+box.y1)/2, sc);
+  } else v=wfViewAtSafe((box.x0+box.x1)/2, (box.y0+box.y1)/2, v.scale);
+  wfSetView(v, 520);
+}
+// «Recorrido»: las actividades de las etapas por las que pasó la causa, con letra legible.
+function wfFocusRecorrido(){
+  const c=wfState.causa;
+  if(!c || !wfState.data) return wfFit(true);
+  const ids=Object.keys(c.seqByNode||{}).filter(wfNodeById);
+  if(!ids.length) return wfFit(true);
+  const enEtapa=ids.filter(id=>wfNodeById(id).stage);
+  const base=enEtapa.length ? enEtapa : ids;
+  const ultimo=(c.walk||[]).slice().reverse().find(p=>base.includes(p.nodeId));
+  wfFrameIds(base, { minScale:WF_READ, maxScale:1.05, focus:ultimo && ultimo.nodeId });
+}
+// Lleva la barra y el lienzo a la pantalla (bajo el encabezado fijo) antes de encuadrar desde la tarjeta.
+function wfShowCanvas(){
+  if(wfState.max) return;
+  const w=document.getElementById('wf-stage')||document.getElementById('wf-canvas-wrap'); if(!w) return;
+  const r=w.getBoundingClientRect(), head=(document.querySelector('header')||{}).offsetHeight||0;
+  if(r.top<head || r.bottom>window.innerHeight+4)
+    window.scrollTo({ top:window.scrollY+r.top-head-8, behavior:wfReduceMotion()?'auto':'smooth' });
+}
+// Resalta unas actividades unos segundos (contorno animado), sin atenuar el resto.
+function wfFlash(ids){
+  clearTimeout(wfState.flashTimer);
+  wfState.flash=new Set(ids); wfMarks();
+  wfState.flashTimer=setTimeout(()=>{ wfState.flash=null; wfMarks(); }, 4500);
+}
+// Diagrama a toda la pantalla, con su barra de controles (Esc para salir); conserva el punto que se estaba viendo.
+function wfMax(force){
+  const wrap=document.getElementById('wf-canvas-wrap'); if(!wrap) return;
+  const stage=document.getElementById('wf-stage')||wrap;
+  const on = typeof force==='boolean' ? force : !wfState.max;
+  if(on===wfState.max) return;
+  const s0=wfCanvasSize();
+  const cx=s0 ? (s0.cw/2-wfState.tx)/wfState.scale : 0, cy=s0 ? (s0.ch/2-wfState.ty)/wfState.scale : 0;
+  wfState.max=on;
+  const panel=wrap.closest('.wf-flow');
+  if(panel && on) panel.classList.add('wf-flat');   // ver workflow.css: sin la animación de entrada el panel no atrapa el position:fixed
+  stage.classList.toggle('is-max', on);
+  document.body.classList.toggle('wf-lock', on);
+  const b=document.getElementById('wf-max-btn');
+  if(b){ b.textContent = on ? '✕ Salir' : '⛶ Ampliar'; b.title = on ? 'Volver a la página (Esc)' : 'Ampliar el diagrama a toda la pantalla (Esc para salir)'; }
+  if(s0) wfSetView(wfViewAt(cx, cy, wfState.scale), 0);
+  wrap.focus({ preventScroll:true });
 }
 
 function wfToggle(key){
   wfState.show[key]=!wfState.show[key];
   const btn=document.getElementById('wf-'+(key==='labels'?'labels':key==='notes'?'notes':'lanes')+'-btn');
-  if(btn) btn.classList.toggle('active', wfState.show[key]);
-  if(wfState.data){ const s={...wfState}; renderWorkflow(wfState.data); wfState.scale=s.scale; wfState.tx=s.tx; wfState.ty=s.ty; wfApplyTransform(); }
+  if(btn){ btn.classList.toggle('active', wfState.show[key]); btn.setAttribute('aria-pressed', wfState.show[key]?'true':'false'); }
+  wfRerenderKeepView();
 }
 
 function wfBindNodeTips(){
@@ -342,42 +525,72 @@ function wfBindNodeTips(){
   const wrap=document.getElementById('wf-canvas-wrap');
   if(!tip||!wrap) return;
   const acts=(wfState.causa&&wfState.causa.actsByNode)||{};
+  const hxOn = typeof hxActive==='function' && hxActive();
   wrap.querySelectorAll('.wf-node').forEach(g=>{
     const id=g.getAttribute('data-id');
     const n=(wfState.data.nodes||[]).find(x=>x.id===id);
     if(!n) return;
-    const hxOn = typeof hxActive==='function' && hxActive();
-    const hasActs=Array.isArray(acts[id]) && acts[id].length>0 && (!hxOn || hxIsAntecedent(id));
+    // Realizada (y visible: en Verificar, nada posterior al punto elegido): se ve su providencia, sin IA.
+    const done=Array.isArray(acts[id]) && acts[id].some(p=>!hxOn || hxSeqVisible(p.seq));
+    const harness = hxOn && (n.kind!=='event' || (n.eventType||'').toLowerCase()==='end');
     g.addEventListener('mousemove',ev=>{
+      if(wfState.drag && wfState.drag.moved) return;          // arrastrando el diagrama: sin ficha
       const r=wrap.getBoundingClientRect();
       tip.style.display='block';
       tip.style.left=Math.min(r.width-290, ev.clientX-r.left+14)+'px';
       tip.style.top=(ev.clientY-r.top+14)+'px';
       const st=(wfState.data.stages||[]).find(s=>s.id===n.stage);
-      let html=`<div class="wf-tip__title">${wfEsc(n.label)}</div>`+
-        `<div>${n.kind==='event'?'Evento':'Actividad'}${st?' · '+wfEsc(st.label):''}</div>`;
-      const hxEnd = hxOn && n.kind==='event' && (n.eventType||'').toLowerCase()==='end';
-      if(hxOn && (n.kind!=='event' || hxEnd)){
-        html+=hxTipHtml(id, hasActs);
-      } else if(hasActs){
+      const apoyo = n.kind!=='event' && !st;
+      let html=`<div class="wf-tip__title">${wfEsc(wfNice(n.label))}</div>`+
+        `<div>${n.kind==='event'?'Evento':apoyo?'Actividad de apoyo · no cambia de etapa':'Actividad'}${st?' · '+wfEsc(wfNice(st.label)):''}</div>`+
+        (apoyo?`<div class="wf-tip__def">${wfEsc(wfDefinicion(n.label))}</div>`:'');
+      const k=(acts[id]||[]).filter(p=>!hxOn || hxSeqVisible(p.seq)).length;
+      if(k>1) html+=`<div class="wf-tip__def">Se repitió ${k} veces en esta causa.</div>`;
+      if(harness){
+        html+=hxTipHtml(id, done);
+      } else if(done){
         const ps=acts[id];
-        html+=`<span class="wf-tip__step">Recorrido: paso ${ps.map(p=>p.seq).join(', ')}</span>`+
-              `<div style="color:var(--cyan);margin-top:6px">▸ Clic para ver el detalle</div>`;
+        // Las que SATJE no ubicó: cuáles y cómo se ubicaron aquí (por su nombre, por equivalencia o tras revisarlas).
+        const ub={};
+        ps.filter(p=>p.ubicacion).forEach(p=>{ const k=String(p.ubicacion.corto||'').replace(/^ubicada /,''); (ub[k]=ub[k]||[]).push(p.seq); });
+        const ubTxt=Object.entries(ub).map(([k,s])=>`${s.length===1?'La actuación':'Las actuaciones'} ${s.join(', ')} se ${s.length===1?'ubicó':'ubicaron'} aquí ${k}`).join('. ');
+        html+=`<span class="wf-tip__step">Recorrido: paso ${ps.map(p=>wfEsc(p.seq)).join(', ')}</span>`+
+              (ubTxt?`<div class="wf-tip__def">${wfEsc(ubTxt)}, sin el dato de SATJE.</div>`:'')+
+              `<div class="hx-tip__go">▸ Clic para ver la providencia dictada (sin IA)</div>`;
       }
       tip.innerHTML=html;
     });
     g.addEventListener('mouseleave',()=>{ tip.style.display='none'; });
-    const hxEnd = hxOn && n.kind==='event' && (n.eventType||'').toLowerCase()==='end';
-    if(hxOn && (n.kind!=='event' || hxEnd)){
-      // Harness XAI: antecedente → detalle; opción → justificación y efectividad; resto → por qué no está disponible
+    if(harness){
+      // IA explicable: siguiente → redacta (API); realizada → su providencia; resto → por qué no se elige
       g.style.cursor='pointer';
-      g.addEventListener('click',(ev)=>{ ev.stopPropagation(); tip.style.display='none';
-        hxOpenNode(id, hasActs); });
-    } else if(hasActs){
+      g.addEventListener('click',(ev)=>{ ev.stopPropagation(); tip.style.display='none'; hxOpenNode(id, done); });
+    } else if(done){
       g.style.cursor='pointer';
       g.addEventListener('click',(ev)=>{ ev.stopPropagation(); tip.style.display='none'; wfOpenActivity(id); });
     }
   });
+}
+
+// Qué es cada actividad de apoyo, en una línea y en palabras llanas (tooltip y glosario).
+const WF_APOYO = [
+  [/^NOTIFICACI/i, 'Aviso oficial a las partes de lo que dispuso el juez.'],
+  [/^(SENTAR )?RAZ[OÓ]N/i, 'Constancia que deja el secretario (por ejemplo, de que se notificó o de que venció un plazo).'],
+  [/^OFICIO/i, 'Comunicación del juzgado a otra institución.'],
+  [/DESGLOSE/i, 'Devolución de documentos a quien los presentó.'],
+  [/^ATENDER PETICI/i, 'Respuesta del juez a un pedido de las partes.'],
+  [/^ACTA GENERAL/i, 'Registro escrito de una diligencia del juzgado.'],
+  [/COPIAS CERTIFICADAS/i, 'Entrega de copias autenticadas del proceso.'],
+  [/^RECEPCI[OÓ]N DEL PROCESO/i, 'El juzgado recibe el proceso (por ejemplo, al volver de otra instancia).'],
+  [/SE[ÑN]ALAMIENTO DE D[IÍ]A Y HORA/i, 'Fija la fecha y hora de una diligencia.'],
+  [/APELACI/i, 'Una parte pide que un tribunal superior revise la decisión.'],
+  [/ARCHIVO/i, 'El proceso termina y se guarda.'],
+  [/EXCUSA/i, 'El juez pide apartarse de la causa por un motivo legal.'],
+  [/CONVOCATORIA|SE[ÑN]ALAMIENTO/i, 'Fija la fecha de una audiencia.'],
+];
+function wfDefinicion(label){
+  const hit=WF_APOYO.find(([rx])=>rx.test(String(label||'').trim()));
+  return hit ? hit[1] : 'Trámite que puede ocurrir en cualquier etapa; no la cambia.';
 }
 
 // ── Activity detail window (modal) ──
@@ -418,25 +631,53 @@ function wfFecha(iso){
 }
 const WF_VEREDICTO={ CUMPLE:'A tiempo', ALERTA:'Retraso leve', INCUMPLE:'Fuera de plazo', NO_EVALUABLE:'No evaluable' };
 
-function wfOpenActivity(nodeId){
+// Actividad ya realizada: la providencia dictada (sin IA) y, en otra pestaña, su explicación y plazos.
+// seq elige la ocurrencia cuando la actividad se repitió; por omisión, la última visible.
+function wfOpenActivity(nodeId, seq){
   const causa=wfState.causa; if(!causa) return;
   const hxOn = typeof hxActive==='function' && hxActive();
   const ps=((causa.actsByNode||{})[nodeId]||[]).filter(p=>!hxOn || hxSeqVisible(p.seq));   // nada posterior al corte
   if(!ps.length) return;
-  const box0=document.querySelector('#wf-modal .wf-modal__box'); if(box0) box0.classList.remove('is-wide');
+  const p=ps.find(x=>x.seq===seq) || ps[ps.length-1];
+  const box0=document.querySelector('#wf-modal .wf-modal__box'); if(box0) box0.classList.add('is-wide');
   const node=(wfState.data.nodes||[]).find(x=>x.id===nodeId)||{};
   const modal=document.getElementById('wf-modal'), body=document.getElementById('wf-modal-body'),
         title=document.getElementById('wf-modal-title'), sub=document.getElementById('wf-modal-sub');
   if(!modal) return;
+  title.textContent = wfNice(node.label || p.NombreProvidencia || 'Actividad');
+  sub.textContent = wfNice(causa.label||('Causa '+(causa.juicio||''))) + (ps.length>1?` · ${ps.length} ocurrencias`:'') +
+    (p.ubicacion ? ` · paso ${p.seq} ${p.ubicacion.corto||''}` : '');
+  const occ = ps.length>1 ? `<div class="hx-occ" aria-label="Ocurrencias">${ps.map(x=>
+      `<button type="button" class="${x.seq===p.seq?'active':''}" onclick="wfOpenActivity('${wfEsc(nodeId)}', ${Number(x.seq)})">Paso ${wfEsc(x.seq)} · ${wfEsc(wfFecha(x.FechaProvidencia))}</button>`).join('')}</div>` : '';
+  const ubic = p.ubicacion ? `<p class="wf-ubic">${wfEsc(p.ubicacion.nota||'')}</p>` : '';
+  body.innerHTML = occ + ubic + `
+    <div class="hx-tabs" role="tablist">
+      <button type="button" role="tab" data-tab="prov" class="active" aria-selected="true" onclick="hxTab('prov')">Providencia</button>
+      <button type="button" role="tab" data-tab="exp" aria-selected="false" onclick="hxTab('exp')">Explicación y plazos</button>
+    </div>
+    <section class="hx-panel" data-panel="prov"><p class="wf-muted">Leyendo la providencia…</p></section>
+    <section class="hx-panel" data-panel="exp" hidden>${wfActivityHtml(nodeId, [p])}</section>`;
+  body.scrollTop = 0;
+  const box=modal.querySelector('.wf-modal__box'); if(box) box.scrollTop=0;
+  wfModalShow(modal);
+  if(typeof hxLoadProv==='function') hxLoadProv(p.seq, body.querySelector('[data-panel="prov"]'));
+}
+// La ventana es fija sobre la página: se cuelga de <body>, porque <main> crea su propio contexto de
+// apilamiento (z-index: 1) y dentro de él quedaría bajo el header.
+function wfModalShow(modal){
+  if(modal.parentNode!==document.body) document.body.appendChild(modal);
+  modal.style.display='flex';
+}
+
+// Explicación, plazos, datos del expediente y análisis de cada ocurrencia de la actividad.
+function wfActivityHtml(nodeId, ps){
+  const node=(wfState.data.nodes||[]).find(x=>x.id===nodeId)||{};
   // campos del expediente (Login no llega: la capa anticorrupción lo elimina)
   const FIELDS=[
     ['FechaProvidencia','Fecha y hora'],['TipoProvidencia','Tipo de providencia'],['NombreProvidencia','Nombre'],
     ['Estado','Estado'],['IdProvidencia','Id providencia'],['IdTipoActividad','Tipo actividad'],
     ['FechaSistema','Fecha sistema'],['UltimaModificacion','Última modificación'],['Visible','Visible']
   ];
-  title.textContent = wfNice(node.label || ps[0].NombreProvidencia || 'Actividad');
-  sub.textContent = wfNice(causa.label||('Causa '+(causa.juicio||''))) + (ps.length>1?` · ${ps.length} ocurrencias`:'');
-
   const resultados=(wfState.salud&&wfState.salud.resultados)||[];
   const porRegla={}; resultados.forEach(r=>{ porRegla[r.regla]=r; });
   const mostradas=new Set();
@@ -474,10 +715,7 @@ function wfOpenActivity(nodeId){
         <div class="wf-muted" style="margin-top:6px">${wfEsc(wfSoften(r.dictamen||''))}</div>
       </div>`;
   }).join('');
-  body.innerHTML = html;
-  body.scrollTop = 0;
-  const box=modal.querySelector('.wf-modal__box'); if(box) box.scrollTop=0;
-  modal.style.display='flex';
+  return html;
 }
 function wfCloseActivity(){ const m=document.getElementById('wf-modal'); if(m) m.style.display='none'; }
 
@@ -578,31 +816,69 @@ function wfExplicacionHtml(p, stage, porRegla, mostradas, datos, analisis){
     </article>`;
 }
 
-// pan + wheel zoom (bound once)
+// Arrastre, rueda y teclado (una sola vez).
+// · La rueda sola desplaza la página (no se pierde el flujo por accidente); Ctrl + rueda, o el gesto de
+//   pellizco del panel táctil, acerca y aleja. Con el diagrama ampliado a pantalla completa la rueda acerca.
+// · El arrastre y el zoom tienen límites (wfClampView): una parte del flujo queda siempre a la vista.
+// · Se puede arrastrar desde cualquier punto, también sobre una actividad: hasta moverse 4 px es un clic
+//   (abre la actividad); a partir de ahí mueve el diagrama y ese clic ya no abre nada.
 (function wfInitPan(){
   function bind(){
     const wrap=document.getElementById('wf-canvas-wrap');
     if(!wrap){ return setTimeout(bind,300); }
+    const ovl='#wf-modal, .wf-ovl', UMBRAL=4;
+    let swallow=false;
     wrap.addEventListener('mousedown',e=>{
-      // la ventana de actividad vive dentro del lienzo: no debe arrastrar el diagrama
-      if(e.target.closest('.wf-node, #wf-modal')) return;
-      wfState.drag={x:e.clientX,y:e.clientY,tx:wfState.tx,ty:wfState.ty};
-      wrap.style.cursor='grabbing';
+      // la ventana de actividad y los controles flotantes viven dentro del lienzo: no arrastran el diagrama
+      if(e.button!==0 || e.target.closest(ovl)) return;
+      if(wfState.anim){ cancelAnimationFrame(wfState.anim); wfState.anim=null; }
+      wfState.drag={x:e.clientX,y:e.clientY,tx:wfState.tx,ty:wfState.ty,moved:false};
+      e.preventDefault();                           // sin selección de texto al arrastrar
+      wrap.focus({ preventScroll:true });           // ← → y + − funcionan tras hacer clic en el lienzo
     });
     window.addEventListener('mousemove',e=>{
-      if(!wfState.drag) return;
-      wfState.tx=wfState.drag.tx+(e.clientX-wfState.drag.x);
-      wfState.ty=wfState.drag.ty+(e.clientY-wfState.drag.y);
-      wfApplyTransform();
+      const d=wfState.drag; if(!d) return;
+      const dx=e.clientX-d.x, dy=e.clientY-d.y;
+      if(!d.moved){
+        if(Math.abs(dx)<UMBRAL && Math.abs(dy)<UMBRAL) return;
+        d.moved=true; wrap.classList.add('is-dragging');
+        const tip=document.getElementById('wf-tip'); if(tip) tip.style.display='none';
+      }
+      wfSetView({ scale:wfState.scale, tx:d.tx+dx, ty:d.ty+dy }, 0);
     });
-    window.addEventListener('mouseup',()=>{ if(wfState.drag){ wfState.drag=null; wrap.style.cursor='grab'; } });
+    window.addEventListener('mouseup',()=>{
+      const d=wfState.drag; if(!d) return;
+      wfState.drag=null; wrap.classList.remove('is-dragging');
+      if(d.moved){ swallow=true; setTimeout(()=>{ swallow=false; }, 0); }   // el clic que sigue al arrastre
+    });
+    wrap.addEventListener('click',e=>{ if(swallow){ swallow=false; e.stopPropagation(); e.preventDefault(); } }, true);
+    let hintTimer=null;
     wrap.addEventListener('wheel',e=>{
-      // dentro de la ventana de actividad la rueda desplaza su contenido, no hace zoom
-      if(e.target.closest('#wf-modal')) return;
+      if(e.target.closest('#wf-modal')) return;     // dentro de la ventana la rueda desplaza su contenido
+      if(!(e.ctrlKey || e.metaKey || wfState.max)){
+        const h=document.getElementById('wf-wheel');
+        if(h){ h.classList.add('show'); clearTimeout(hintTimer); hintTimer=setTimeout(()=>h.classList.remove('show'), 1400); }
+        return;                                     // sin preventDefault: la página se desplaza
+      }
       e.preventDefault();
       const r=wrap.getBoundingClientRect();
-      wfZoomAt(e.deltaY<0?1.12:0.89, e.clientX-r.left, e.clientY-r.top);
+      const f=Math.max(0.7, Math.min(1.4, Math.exp(-e.deltaY*0.0015)));
+      wfZoomAt(f, e.clientX-r.left, e.clientY-r.top);
     },{passive:false});
+    wrap.addEventListener('keydown',e=>{
+      if(e.target!==wrap) return;
+      const k=e.key;
+      if(k==='ArrowRight' || k==='ArrowLeft'){ if(wfState.causa){ e.preventDefault(); wfWalk(k==='ArrowRight'?1:-1); } }
+      else if(k==='+' || k==='='){ e.preventDefault(); wfZoom(1.25); }
+      else if(k==='-'){ e.preventDefault(); wfZoom(0.8); }
+      else if(k==='0'){ e.preventDefault(); wfFit(true); }
+    });
+    document.addEventListener('keydown',e=>{
+      if(e.key!=='Escape' || !wfState.max) return;
+      const modal=document.getElementById('wf-modal'), sheet=document.getElementById('hx-sheet');
+      if((modal && modal.style.display==='flex') || (sheet && !sheet.hidden)) return;   // primero se cierra la ventana
+      wfMax(false);
+    });
   }
   bind();
 })();
@@ -618,6 +894,7 @@ function wfPopulateCausas(list){
 function wfRerenderKeepView(){
   if(!wfState.data) return;
   const s={scale:wfState.scale,tx:wfState.tx,ty:wfState.ty};
+  wfPaintWalk();                 // en Verificar cambian las actuaciones visibles
   renderWorkflow(wfState.data);
   wfState.scale=s.scale; wfState.tx=s.tx; wfState.ty=s.ty; wfApplyTransform();
 }
@@ -626,10 +903,11 @@ async function wfLoadCausa(file){
   const info=document.getElementById('wf-causa-info');
   if(typeof hxReset==='function') hxReset();   // el punto de decisión era de la causa anterior
   if(!file){
-    wfState.highlight=null; wfState.causa=null; wfState.salud=null;
+    wfState.highlight=null; wfState.causa=null; wfState.salud=null; wfState.walkId=null; wfState.flash=null;
     const cp=document.getElementById('wf-case-panel'); if(cp) cp.hidden=true;
     if(typeof window.harnessOnCase==='function') window.harnessOnCase(null);
-    if(info) info.textContent=''; wfRerenderKeepView(); return;
+    if(info) info.textContent='';
+    wfAvance(null); wfPaintWalk(); wfRerenderKeepView(); return;
   }
   try{
     const r=await fetch('/api/expediente?file='+encodeURIComponent(file)+'&_='+Date.now());
@@ -637,21 +915,30 @@ async function wfLoadCausa(file){
     if(d.error){ if(info) info.textContent='No se pudo cargar la causa ('+d.error+').'; return; }
     const pasos=d.pasos||[];
     const ids=new Set((wfState.data&&wfState.data.nodes||[]).map(n=>n.id));
-    const seqByNode={}, actsByNode={}, pasosSeq=[];
+    const seqByNode={}, actsByNode={};
     pasos.forEach(p=>{
       if(p.nodeId && ids.has(p.nodeId)){
         (seqByNode[p.nodeId]=seqByNode[p.nodeId]||[]).push(p.seq);
         (actsByNode[p.nodeId]=actsByNode[p.nodeId]||[]).push(p);
-        pasosSeq.push({seq:p.seq, nodeId:p.nodeId, nombre:p.NombreProvidencia||'', fecha:p.FechaProvidencia||''});
       }
     });
     wfState.highlight=new Set(Object.keys(seqByNode));
-    wfState.causa={ juicio:d.juicio, file, label:d.label||'', seqByNode, actsByNode, pasosSeq, totalPasos:pasos.length };
-    if(info) info.textContent = `${d.label||('Causa '+(d.juicio||''))} · ${pasos.length} actuaciones en ${wfState.highlight.size} actividades del flujo`;
+    // Recorrido paso a paso (◀ ▶): las actuaciones que tienen actividad en el diagrama, en orden.
+    const walk=pasos.filter(p=>p.nodeId && ids.has(p.nodeId))
+      .map(p=>({ seq:p.seq, nodeId:p.nodeId, nombre:p.NombreProvidencia||'', fecha:p.FechaProvidencia||'',
+                 ubic:(p.ubicacion&&p.ubicacion.corto)||'' }));
+    const infoText=`${d.label||('Causa '+(d.juicio||''))} · ${pasos.length} actuaciones en ${wfState.highlight.size} actividades del flujo`;
+    wfState.causa={ juicio:d.juicio, file, label:d.label||'', seqByNode, actsByNode, totalPasos:pasos.length,
+                    walk, walkI:-1, sinUbicar:pasos.length-walk.length, infoText, avance:null };
+    wfState.walkId=null; wfState.flash=null;
+    if(info) info.textContent = infoText;
+    wfAvance(null);
     if(typeof wfChat!=='undefined' && wfChat.open) wfChatSync();
 
     wfState.salud=null;
     wfRerenderKeepView();
+    wfPaintWalk();
+    wfFocusRecorrido();          // acercamiento automático al recorrido, con letra legible
     wfCasePanel(file);
     if(typeof window.harnessOnCase==='function') window.harnessOnCase(file);
     if(typeof window.pilotOnCase==='function') window.pilotOnCase(file);
@@ -663,6 +950,185 @@ async function wfLoadCausa(file){
       wfRerenderKeepView();
     }).catch(e=>{ console.warn('razonador COGEP no disponible', e); renderSaludPanel(null, true); });
   }catch(e){ console.error('wfLoadCausa', e); if(info) info.textContent='Error cargando la causa.'; }
+}
+
+// ── Recorrido paso a paso (◀ ▶ o flechas del teclado) ──
+// Solo las actuaciones con actividad en el diagrama; en Verificar, solo las visibles antes del corte.
+function wfWalkList(){
+  const c=wfState.causa; if(!c || !c.walk) return [];
+  const hxOn = typeof hxActive==='function' && hxActive();
+  return hxOn ? c.walk.filter(p=>hxSeqVisible(p.seq)) : c.walk;
+}
+function wfWalk(dir){
+  const c=wfState.causa, list=wfWalkList();
+  if(!c || !list.length) return;
+  const n=list.length;
+  c.walkI = (c.walkI==null || c.walkI<0 || c.walkI>=n) ? (dir>0 ? 0 : n-1) : Math.max(0, Math.min(n-1, c.walkI+dir));
+  const p=list[c.walkI], node=wfNodeById(p.nodeId);
+  wfState.walkId=p.nodeId;
+  wfMarks(); wfPaintWalk();
+  const z=wfSafe(); if(!node || !z) return;
+  // Si ya se ve entera, con letra legible y lejos de los controles, el diagrama no se mueve.
+  const sc=wfState.scale, x0=node.x*sc+wfState.tx, x1=(node.x+node.w)*sc+wfState.tx, y0=node.y*sc+wfState.ty, y1=(node.y+node.h)*sc+wfState.ty;
+  const m=24, visible = sc>=WF_READ*0.95 && x0>z.l+m && x1<z.l+z.w-m && y0>z.t+m && y1<z.t+z.h-m;
+  if(!visible) wfSetView(wfViewAtSafe(node.x+node.w/2, node.y+node.h/2, Math.max(WF_READ, Math.min(sc, 1.1))), 450);
+}
+function wfPaintWalk(){
+  const bar=document.getElementById('wf-walk'), info=document.getElementById('wf-walk-info'), path=document.getElementById('wf-nav-path');
+  const c=wfState.causa, list=wfWalkList();
+  if(path) path.hidden=!c;
+  if(c && c.walkI>=0 && (!list[c.walkI] || list[c.walkI].nodeId!==wfState.walkId)){ c.walkI=-1; wfState.walkId=null; }
+  if(!bar || !info) return;
+  if(!c || !list.length){ bar.hidden=true; info.innerHTML=''; return; }
+  bar.hidden=false;
+  if(c.walkI==null || c.walkI<0){
+    info.innerHTML=`<b>Recorra la causa paso a paso</b><span>${list.length} actuaciones en el diagrama${c.sinUbicar?` · ${c.sinUbicar} sin ubicar`:''} · use ◀ ▶</span>`;
+    return;
+  }
+  const p=list[c.walkI], node=wfNodeById(p.nodeId)||{};
+  info.innerHTML=`<b>Paso ${wfEsc(p.seq)} de ${wfEsc(c.totalPasos)} · ${wfEsc(wfFecha(p.fecha))}</b>
+    <span>${wfEsc(wfNice(p.nombre||node.label||''))}${node.stage?'':' · actividad de apoyo'}${p.ubic?' · '+wfEsc(p.ubic):''}</span>
+    <button type="button" class="wf-walk__open" onclick="wfOpenActivity('${wfEsc(p.nodeId)}', ${Number(p.seq)})">Ver providencia</button>`;
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  «¿EN QUÉ VA ESTA CAUSA?» — tarjeta sobre el diagrama.
+//  El resumen llega en GET /api/harness/causa («avance»): lo calcula el servidor con el flujo BPMN y
+//  el catálogo del COGEP, sin IA. Aquí solo se presenta; todo el texto se inserta escapado.
+// ════════════════════════════════════════════════════════════════════
+const WF_ETAPA_TIP = { hecha:'Etapa recorrida', actual:'La causa está en esta etapa', pendiente:'Todavía no se llega a esta etapa',
+  fin:'Aquí terminó el proceso', no_recorrida:'No se recorrió: el proceso terminó antes', saltada:'El proceso no pasó por esta etapa' };
+const WF_GLOSARIO = [
+  ['Actividad del flujo', 'Cada recuadro del diagrama (en el BPMN, «nodo»).'],
+  ['Actividad de apoyo', 'Recuadro de la cuadrícula de abajo (antes, «transversal»): puede ocurrir en cualquier etapa y no la cambia.'],
+  ['Notificación', 'Aviso oficial a las partes.'],
+  ['Razón', 'Constancia que deja el secretario.'],
+  ['Oficio', 'Comunicación a otra institución.'],
+  ['Desglose', 'Devolución de documentos a quien los presentó.'],
+  ['Archivo', 'El proceso termina y se guarda.'],
+  ['Ejecutoria', 'La decisión ya no se puede impugnar y debe cumplirse.'],
+  ['SATJE', 'Sistema de trámite de la Función Judicial: de ahí vienen las actuaciones y a qué actividad pertenece cada una.'],
+];
+
+function wfAvance(ov){
+  const box=document.getElementById('wf-avance'), info=document.getElementById('wf-causa-info');
+  if(!box) return;
+  const c=wfState.causa, a=ov && ov.avance;
+  if(!a || !c){
+    box.hidden=true; box.innerHTML='';
+    if(c && info && !info.textContent) info.textContent=c.infoText||'';
+    return;
+  }
+  c.avance=a;
+  if(info) info.textContent='';
+  const e=a.estado||{}, G=a.grupos||{}, n=k=>(G[k]||[]).length, ex=a.explicacion;
+  const etapas=(a.etapas||[]).map(s=>{
+    const mark = s.estado==='hecha' ? '✓' : s.estado==='fin' ? '■' : String(s.numero);
+    const tip = WF_ETAPA_TIP[s.estado]||'';
+    return `<li class="is-${wfEsc(s.estado)}" title="${wfEsc(tip)}">
+        <span class="wf-av__dot" aria-hidden="true">${wfEsc(mark)}</span>
+        <span class="wf-av__sname">${wfEsc(s.numero)}. ${wfEsc(s.nombre)}</span>
+        <small>${s.desde?`desde ${wfEsc(wfFecha(s.desde))}`:''}<span class="wf-sr"> · ${wfEsc(tip)}</span></small>
+      </li>`;
+  }).join('');
+  const ver=k=> n(k) ? `<button type="button" class="wf-av__btn" onclick="wfAvVer('${k}')" title="Encuadrar esas actividades en el diagrama">Ver</button>` : '';
+  const grp=(k, titulo, sub, btn)=>`<li class="wf-av__grp is-${k}"><b class="wf-av__num">${n(k)}</b>
+      <span class="wf-av__gtext"><span>${titulo}</span><small>${sub}</small></span>${btn}</li>`;
+  const grupos=[
+    grp('avanzan', 'hicieron avanzar el proceso', 'actividades de los recuadros de etapa', ver('avanzan')),
+    n('apoyo') ? grp('apoyo', 'actividades de apoyo: avisos, constancias y peticiones', 'pueden ocurrir en cualquier etapa y no la cambian', ver('apoyo')) : '',
+    n('sin_ubicar') ? grp('sin_ubicar', 'sin ubicar en el flujo', 'la Función Judicial no indicó a qué actividad pertenecen',
+      `<button type="button" class="wf-av__btn" aria-expanded="false" aria-controls="wf-av-sin" onclick="wfAvToggle('sin', this)">Ver lista</button>`) : '',
+  ].join('');
+  // Actuaciones que SATJE no ubicó y que el sistema ubicó por su nombre: se dice, con «Ver» para resaltarlas.
+  const U=a.ubicadas||[], uno=U.length===1;
+  const rev=U.filter(x=>x.ubicacion && x.ubicacion.por==='revision').length;
+  const como = !rev ? 'por su nombre' : rev===U.length ? 'tras revisar su texto' : 'por su nombre o tras revisar su texto';
+  const ubicadas = U.length ? `<p class="wf-av__note wf-av__ubic">
+      ${uno?'Una actuación':`${U.length} actuaciones`} no ${uno?'traía':'traían'} del sistema de la Función Judicial (SATJE) una actividad que esté en este diagrama:
+      ${uno?'se ubicó':'se ubicaron'} ${como} (${wfEsc(wfAvLista(U))}).
+      <button type="button" class="wf-av__btn" onclick="wfAvVer('ubicadas')" title="Resaltarlas en el diagrama">Ver</button></p>` : '';
+  const why = ex ? `<div class="wf-av__more" id="wf-av-why" hidden>
+      ${(ex.parrafos||[]).map(p=>`<p>${wfEsc(p)}</p>`).join('')}
+      ${wfAvReq(ex.requisitos)}
+      <p class="wf-av__foot">Calculado por código con el flujo BPMN y el catálogo del COGEP, sin IA.</p>
+    </div>` : '';
+  const help = `<div class="wf-av__more" id="wf-av-help" hidden>
+      <ul class="wf-av__rules">
+        <li><span class="wf-sw wf-sw--ink" aria-hidden="true"></span><span><b>Borde grueso de tinta</b> (negra; blanca en el tema oscuro): la actividad ya se hizo en esta causa.</span></li>
+        <li><span class="wf-sw wf-sw--num" aria-hidden="true">11</span><span><b>Número</b>: en qué orden se hizo (11 = la actuación número 11). <b>×8</b>: se repitió 8 veces.</span></li>
+        <li><span class="wf-sw wf-sw--stage" aria-hidden="true"></span><span><b>Recuadros grandes punteados</b>: las ${wfEsc(a.etapas_total)} etapas del procedimiento, de izquierda a derecha.</span></li>
+        <li><span class="wf-sw wf-sw--grid" aria-hidden="true"></span><span><b>Cuadrícula de abajo</b>: actividades de apoyo. Pueden ocurrir en cualquier etapa y no la cambian.</span></li>
+      </ul>
+      <p class="wf-av__how"><b>Para moverse:</b> arrastre el diagrama; para acercar o alejar, <kbd>Ctrl</kbd> + rueda o los botones + y −.
+        <b>◎ Recorrido</b> vuelve a la causa, <b>⤢ Ver todo</b> muestra el flujo completo y <b>◀ ▶</b> (o las flechas del teclado)
+        recorren las actuaciones una por una.</p>
+      <dl class="wf-av__gloss">${WF_GLOSARIO.map(([t,d])=>`<div><dt>${wfEsc(t)}</dt><dd>${wfEsc(d)}</dd></div>`).join('')}</dl>
+    </div>`;
+  const sin = n('sin_ubicar') ? `<div class="wf-av__more" id="wf-av-sin" hidden>
+      <p>Constan en el expediente, pero sin la actividad del flujo a la que pertenecen: por eso no aparecen en el diagrama.</p>
+      <ul class="wf-av__list">${G.sin_ubicar.map(x=>`<li>
+          <span class="wf-av__date">${wfEsc(wfFecha(x.fecha))}</span>
+          <span class="wf-av__item">Paso ${wfEsc(x.seq)} · ${wfEsc(x.nombre)}<small>${wfEsc(x.tipo||'')}</small></span>
+          <button type="button" class="wf-av__btn" onclick="wfAvRead(${Number(x.seq)})">Leer</button></li>`).join('')}</ul>
+    </div>` : '';
+  box.className='wf-av is-'+(e.clave||'abierta');
+  box.innerHTML=`
+    <div class="wf-av__head">
+      <h3 class="wf-av__kicker" id="wf-avance-title">¿En qué va esta causa?</h3>
+      <span class="wf-av__meta">${wfEsc(wfNice(c.label||('Causa '+(c.juicio||''))))} · ${wfEsc(a.total)} actuaciones</span>
+    </div>
+    <p class="wf-av__status"><b class="wf-av__badge">${wfEsc(e.titulo||'')}</b> <span>${wfEsc(e.detalle||'')}</span>${e.nota?` <small>(${wfEsc(e.nota)})</small>`:''}</p>
+    <ol class="wf-av__steps" aria-label="Etapas del procedimiento">${etapas}</ol>
+    ${e.no_recorridas?`<p class="wf-av__note">${wfEsc(e.no_recorridas)}</p>`:''}
+    <ul class="wf-av__groups">${grupos}</ul>
+    ${ubicadas}
+    <div class="wf-av__links">
+      ${ex?`<button type="button" class="wf-av__link" aria-expanded="false" aria-controls="wf-av-why" onclick="wfAvToggle('why', this)">${wfEsc(ex.pregunta)}</button>`:''}
+      <button type="button" class="wf-av__link" aria-expanded="false" aria-controls="wf-av-help" onclick="wfAvToggle('help', this)">¿Cómo leer el diagrama?</button>
+    </div>
+    ${sin}${why}${help}`;
+  box.hidden=false;
+}
+// Requisitos de la etapa siguiente, según el catálogo (se enuncian; no se comprueba si ya se cumplen).
+function wfAvReq(r){
+  if(!r) return '';
+  const art=a=>`<span class="hx-art">${wfEsc(a)} COGEP</span>`;
+  const head=`Para pasar a la etapa ${wfEsc(r.etapa)} (${wfEsc(r.nombre)}),`;
+  const body=(r.comunes||[]).length
+    ? `<p><b>${head} el COGEP exige:</b></p><ul>${r.comunes.map(q=>`<li>${wfEsc(q.descripcion)} ${art(q.articulo)}</li>`).join('')}</ul>`
+    : `<p><b>${head} el flujo espera una de estas actuaciones:</b></p><ul>${(r.opciones||[]).map(o=>
+        `<li><b>${wfEsc(o.actividad)}</b>: ${o.exige.map(q=>`${wfEsc(q.descripcion)} ${art(q.articulo)}`).join('; ')}</li>`).join('')}</ul>`;
+  return `<div class="wf-av__req">${body}<small>Es lo que pide la ley para avanzar; aquí no se comprueba si ya se cumplió.</small></div>`;
+}
+function wfAvToggle(which, btn){
+  const el=document.getElementById('wf-av-'+which); if(!el) return;
+  el.hidden=!el.hidden;
+  if(btn) btn.setAttribute('aria-expanded', el.hidden?'false':'true');
+}
+// «Ver»: encuadra en el diagrama las actividades del grupo y las resalta unos segundos.
+// «paso 14 en Razón, pasos 17, 20, 21 y 22 en Oficio».
+function wfAvLista(U){
+  const por={}; U.forEach(x=>{ const k=wfNice(x.actividad||''); (por[k]=por[k]||[]).push(x.seq); });
+  return Object.entries(por).map(([k,s])=>`${s.length===1?'paso':'pasos'} ${s.length===1?s[0]:s.slice(0,-1).join(', ')+' y '+s[s.length-1]} en «${k}»`).join(', ');
+}
+function wfAvVer(key){
+  const c=wfState.causa, a=c && c.avance; if(!a) return;
+  const items=((key==='ubicadas' ? a.ubicadas : a.grupos[key])||[]).filter(x=>x.nodeId && wfNodeById(x.nodeId));
+  const ids=[...new Set(items.map(x=>x.nodeId))];
+  if(!ids.length) return;
+  wfShowCanvas();
+  if(key==='avanzan') wfFrameIds(ids, { minScale:WF_READ, maxScale:1.05, focus:items[items.length-1].nodeId });
+  else wfFrameIds(ids, { maxScale:1.05 });
+  wfFlash(ids);
+}
+// Actuación sin ubicar: su texto en la ventana de detalle (providencia real, sin IA).
+function wfAvRead(seq){
+  const c=wfState.causa; if(!c || typeof hxModal!=='function') return;
+  const x=((c.avance && c.avance.grupos.sin_ubicar)||[]).find(p=>p.seq===seq)||{};
+  const body=hxModal(x.nombre||('Paso '+seq), `${wfNice(c.label||('Causa '+(c.juicio||'')))} · paso ${seq} · sin ubicar en el flujo`,
+    '<section class="hx-panel" data-panel="prov"><p class="wf-muted">Leyendo la providencia…</p></section>', true);
+  if(body && typeof hxLoadProv==='function') hxLoadProv(seq, body.querySelector('[data-panel="prov"]'));
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -795,59 +1261,12 @@ async function wfModalAnalizar(uid){
   }
 }
 
-// ── Dictamen IA simple sobre PDF (tab 09) ──
-
-// Aspecto y ritmo del foco que recorre la causa (botón "▶ Recorrido").
-// Un único sitio donde ajustarlo si hay que retocar tamaño o velocidad.
-const WF_TOKEN = {
-  color: '#796cbf',      // morado del botón de menú del header (.menu-btn)
-  r: 38.4,               // 19.2 × 2
-  stroke: 7.2,           // 3.6 × 2
-  font: 31.2,            // 15.6 × 2
-  opacidad: 0.55,        // relleno del disco (antes 0.25) — foco más sólido
-  desplazamiento: 1100,  // ms de la transición entre actividades (antes 550)
-  pausa: 1700,           // ms que el foco permanece en cada actividad (antes 850)
-};
-
-let wfPlayTimer=null;
-function wfPlay(){
-  const c=wfState.causa, data=wfState.data;
-  if(!c || !c.pasosSeq || !c.pasosSeq.length || !data){ return; }
-  if(wfPlayTimer){ clearTimeout(wfPlayTimer); wfPlayTimer=null; }
-  const svg=document.getElementById('wf-svg'); const root=document.getElementById('wf-root');
-  if(!root) return;
-  const old=document.getElementById('wf-token'); if(old) old.remove();
-  const byId={}; data.nodes.forEach(n=>byId[n.id]=n);
-  const seq=c.pasosSeq.filter(p=>byId[p.nodeId]);
-  if(!seq.length) return;
-  const g=document.createElementNS('http://www.w3.org/2000/svg','g');
-  g.id='wf-token'; g.setAttribute('class','wf-token');
-  // El foco toma el morado del botón de menú del header (.menu-btn en
-  // dashboard.css: linear-gradient(155deg,#5d5294,#796cbf)) para que el
-  // recorrido se lea como parte del mismo sistema visual.
-  // Con el disco ya opaco al 55%, el número va en blanco: en morado sobre
-  // morado no se leería. El dy se deriva de la tipografía para que quede
-  // centrado sea cual sea el tamaño que se configure arriba.
-  g.innerHTML=`<circle r="${WF_TOKEN.r}" fill="${WF_TOKEN.color}" fill-opacity="${WF_TOKEN.opacidad}"
-                       stroke="${WF_TOKEN.color}" stroke-width="${WF_TOKEN.stroke}"/>
-               <text id="wf-token-n" text-anchor="middle" dy="${(WF_TOKEN.font*0.35).toFixed(1)}"
-                     font-family="'IBM Plex Mono',monospace"
-                     font-size="${WF_TOKEN.font}" font-weight="700" fill="#ffffff">1</text>`;
-  root.appendChild(g);
-  const info=document.getElementById('wf-causa-info');
-  let i=0;
-  const step=()=>{
-    if(i>=seq.length){ wfPlayTimer=setTimeout(()=>{const t=document.getElementById('wf-token'); if(t)t.remove();},1500); return; }
-    const p=seq[i], n=byId[p.nodeId];
-    const cx=n.x+n.w/2, cy=n.y+n.h/2;
-    g.style.transition= i===0?'none':`transform ${WF_TOKEN.desplazamiento}ms ease-in-out`;
-    g.style.transform=`translate(${cx}px,${cy}px)`;
-    const t=g.querySelector('#wf-token-n'); if(t) t.textContent=p.seq;
-    if(info) info.textContent=`▶ Paso ${p.seq}/${c.totalPasos} — ${p.nombre||''} · ${(p.fecha||'').slice(0,10)}`;
-    i++; wfPlayTimer=setTimeout(step, WF_TOKEN.pausa);
-  };
-  step();
-}
+// Lo ya realizado usa una tinta según el tema: al cambiarlo, se vuelve a pintar el diagrama.
+(function wfWatchTheme(){
+  if(typeof MutationObserver==="undefined") return;
+  new MutationObserver(()=>{ if(wfState.data) wfRerenderKeepView(); })
+    .observe(document.documentElement, { attributes:true, attributeFilter:["data-theme"] });
+})();
 
 // ════════════════════════════════════════════════════════════════════
 //  CHAT FLOTANTE COGEP — Q&A sobre la causa seleccionada

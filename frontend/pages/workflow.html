@@ -34,14 +34,13 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
      Va la ÚLTIMA: gana por cascada sin !important. -->
 <link rel="stylesheet" href="../assets/css/controls.css?v=20260917g">
 <!-- Sistema visual propio del modulo 06 (escala tipografica y rejillas). -->
-<link rel="stylesheet" href="../assets/css/workflow.css?v=20261221b">
+<link rel="stylesheet" href="../assets/css/workflow.css?v=20261229k">
 <style>
 /* ── Animaciones flujo procesal (tab 06) + COGEP ─────────────────── */
 @keyframes wfDashMove { to { stroke-dashoffset: -48; } }
 @keyframes wfPulseRing { 0%{stroke-opacity:.85;transform:scale(1)} 70%{stroke-opacity:0;transform:scale(1.6)} 100%{stroke-opacity:0;transform:scale(1.6)} }
 .wf-anim-edge { stroke-dasharray: 16 8; animation: wfDashMove 1.1s linear infinite; }
 .wf-pulse-ring { transform-box: fill-box; transform-origin: center; animation: wfPulseRing 1.6s ease-out infinite; pointer-events: none; }
-.wf-token { filter: drop-shadow(0 0 8px rgba(0,229,255,.9)); pointer-events: none; }
 .salud-chip { display:flex; align-items:center; gap:.55rem; padding:.45rem .6rem; border-radius:8px; border:1px solid var(--bdr); background:var(--card-bg); cursor:pointer; }
 .salud-chip:hover { border-color: var(--bdr2); }
 .salud-dot { width:10px; height:10px; border-radius:50%; flex-shrink:0; }
@@ -81,9 +80,9 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
 </style>
 <!-- Runtime compartido (header/nav, tema, animación de arranque) + lógica propia de esta página -->
 <script src="../assets/js/core.js?v=20260917g" defer></script>
-<script src="../assets/js/tab-workflow.js?v=20261221b" defer></script>
+<script src="../assets/js/tab-workflow.js?v=20261229i" defer></script>
 <script src="../assets/js/tab-pilot.js?v=20261221b" defer></script>
-<script src="../assets/js/tab-harness.js?v=20261221b" defer></script>
+<script src="../assets/js/tab-harness.js?v=20261229c" defer></script>
 </head>
 <body data-page="workflow">
 
@@ -102,7 +101,7 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
   <div class="stitle">WORKFLOW ❱❱ <span id="wf-proc-name" style="color:var(--cyan)"></span></div>
 
   <!-- ── FLUJO PROCESAL BPMN ─────────────────────────────────────── -->
-  <section class="panel" aria-labelledby="wf-flow-title">
+  <section class="panel wf-flow" aria-labelledby="wf-flow-title">
     <div class="ph">
       <h2 class="ptitle" id="wf-flow-title">Flujo procesal — BPMN</h2>
       <div class="wf-fields">
@@ -118,53 +117,54 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
           </select>
         </label>
       </div>
+      <button class="vis-ctrl-btn wf-chat-open" id="wf-chat-btn" onclick="wfChatToggle()" title="Chat sobre la causa seleccionada">💬 Chat COGEP</button>
     </div>
     <div class="pbody">
-      <!-- Harness XAI (determinista, sin LLM): el juez elige la siguiente actuación sobre el propio diagrama -->
+      <!-- IA explicable (vía API, sin entrenamiento): el juez elige la siguiente actuación sobre el propio diagrama.
+           Elegir causa o modo no gasta tokens; solo el clic en una actividad siguiente redacta (una llamada, luego caché). -->
       <div class="hx-top" id="hx-top" hidden>
         <div class="hx-top__row">
-          <div class="hx-seg" role="radiogroup" aria-label="Modo del Harness XAI">
+          <div class="hx-seg" role="radiogroup" aria-label="Modo de la IA explicable">
             <button type="button" role="radio" data-mode="real" onclick="hxSetMode('real')">Recorrido real</button>
-            <button type="button" role="radio" data-mode="validacion" onclick="hxSetMode('validacion')">Validación</button>
-            <button type="button" role="radio" data-mode="continuacion" onclick="hxSetMode('continuacion')">Continuación</button>
+            <button type="button" role="radio" data-mode="validacion" onclick="hxSetMode('validacion')">Verificar</button>
+            <button type="button" role="radio" data-mode="continuacion" onclick="hxSetMode('continuacion')">Continuar</button>
           </div>
-          <label class="hx-cut" id="hx-cut" hidden><span>Cortar en</span>
-            <select id="hx-corte" class="app-select" onchange="hxLoad()"></select>
-          </label>
-          <span class="hx-top__tag">Harness XAI · determinista, sin LLM</span>
+          <span class="hx-step" id="hx-step" hidden></span>
+          <span class="hx-top__tag">IA explicable · vía API, sin entrenamiento</span>
+          <span class="hx-ia" id="hx-ia" hidden></span>
         </div>
         <p class="hx-status" id="hx-status" aria-live="polite"></p>
-        <div class="hx-legend" id="hx-legend" hidden>
-          <span><i class="hx-sw hx-sw--ok"></i>Recomendada</span>
-          <span><i class="hx-sw hx-sw--go"></i>Procede</span>
-          <span><i class="hx-sw hx-sw--low"></i>Poco sustentada</span>
-          <span><i class="hx-sw hx-sw--bad"></i>Bloqueada</span>
-          <span><i class="hx-sw hx-sw--ant"></i>Antecedente</span>
-          <span id="hx-legend-hyp" hidden><i class="hx-sw hx-sw--hyp"></i>Especulada</span>
-        </div>
         <div class="hx-route" id="hx-route" hidden></div>
       </div>
-      <div class="wf-controls">
-        <div class="wf-toolbar" role="toolbar" aria-label="Controles del diagrama">
-          <div class="wf-toolbar__group" aria-label="Vista">
-            <button class="vis-ctrl-btn" onclick="wfZoom(1.25)">＋ Zoom</button>
-            <button class="vis-ctrl-btn" onclick="wfZoom(0.8)">－ Zoom</button>
-            <button class="vis-ctrl-btn" onclick="wfFit()">⤢ Ajustar</button>
-          </div>
-          <div class="wf-toolbar__group" aria-label="Capas">
-            <button class="vis-ctrl-btn active" id="wf-lanes-btn" onclick="wfToggle('lanes')">▦ Etapas</button>
-            <button class="vis-ctrl-btn active" id="wf-labels-btn" onclick="wfToggle('labels')">⏱ Tiempos</button>
-            <button class="vis-ctrl-btn active" id="wf-notes-btn" onclick="wfToggle('notes')">✎ Notas</button>
-          </div>
-          <div class="wf-toolbar__group" aria-label="Causa">
-            <button class="vis-ctrl-btn" id="wf-play-btn" onclick="wfPlay()" title="Animar el recorrido cronológico de la causa">▶ Recorrido</button>
-            <button class="vis-ctrl-btn" id="wf-chat-btn" onclick="wfChatToggle()" title="Chat sobre la causa seleccionada">💬 Chat COGEP</button>
-          </div>
+      <p class="wf-hint" id="wf-causa-info"></p>
+      <!-- «¿En qué va esta causa?»: resumen del Harness calculado por código (sin IA); lo llena tab-workflow.js -->
+      <section class="wf-av" id="wf-avance" hidden aria-labelledby="wf-avance-title"></section>
+      <!-- Diagrama: barra de controles fuera del lienzo y, debajo, el lienzo limpio. «Ampliar» lleva los dos a pantalla completa. -->
+      <div class="wf-stage" id="wf-stage">
+      <div class="wf-bar">
+        <div class="wf-layers" role="group" aria-label="Capas del diagrama">
+          <span class="wf-bar__label">Mostrar</span>
+          <button type="button" class="wf-ovl__btn active" id="wf-lanes-btn" aria-pressed="true" onclick="wfToggle('lanes')" title="Recuadros de las etapas y cuadrícula de apoyo">Etapas</button>
+          <button type="button" class="wf-ovl__btn active" id="wf-labels-btn" aria-pressed="true" onclick="wfToggle('labels')" title="Plazos en días sobre las flechas">Tiempos</button>
+          <button type="button" class="wf-ovl__btn active" id="wf-notes-btn" aria-pressed="true" onclick="wfToggle('notes')" title="Notas del diagrama">Notas</button>
+        </div>
+        <p class="wf-hintbar">Arrastre para moverse · <kbd>Ctrl</kbd> + rueda para acercar</p>
+        <div class="wf-nav" role="toolbar" aria-label="Vista del diagrama">
+          <button type="button" class="wf-ovl__btn wf-ovl__btn--main" id="wf-nav-path" hidden onclick="wfFocusRecorrido()" title="Volver al recorrido de la causa, con letra legible">◎ Recorrido</button>
+          <button type="button" class="wf-ovl__btn" onclick="wfFit(true)" title="Ver todo el flujo">⤢ Ver todo</button>
+          <button type="button" class="wf-ovl__btn wf-ovl__btn--sq" onclick="wfZoom(0.8)" title="Alejar" aria-label="Alejar">−</button>
+          <button type="button" class="wf-ovl__btn wf-ovl__btn--sq" onclick="wfZoom(1.25)" title="Acercar" aria-label="Acercar">+</button>
+          <button type="button" class="wf-ovl__btn" id="wf-max-btn" onclick="wfMax()" title="Ampliar el diagrama a toda la pantalla (Esc para salir)">⛶ Ampliar</button>
         </div>
       </div>
-      <p class="wf-hint" id="wf-causa-info"></p>
-      <div id="wf-canvas-wrap" class="wf-canvas">
+      <div id="wf-canvas-wrap" class="wf-canvas" tabindex="0" aria-label="Diagrama del flujo procesal. Arrastre para moverse; Ctrl más rueda para acercar; flechas izquierda y derecha para recorrer las actuaciones.">
         <svg id="wf-svg" role="img" aria-label="Diagrama BPMN del proceso"></svg>
+        <div class="wf-ovl wf-walk" id="wf-walk" hidden>
+          <button type="button" class="wf-ovl__btn wf-ovl__btn--sq" onclick="wfWalk(-1)" title="Actuación anterior (←)" aria-label="Actuación anterior">◀</button>
+          <div class="wf-walk__info" id="wf-walk-info" aria-live="polite"></div>
+          <button type="button" class="wf-ovl__btn wf-ovl__btn--sq" onclick="wfWalk(1)" title="Actuación siguiente (→)" aria-label="Actuación siguiente">▶</button>
+        </div>
+        <div class="wf-wheel" id="wf-wheel" aria-hidden="true">Para acercar o alejar, mantenga <kbd>Ctrl</kbd> y use la rueda</div>
         <div id="wf-tip" class="wf-tip"></div>
         <div id="wf-empty" class="wf-canvas__empty">Cargando el flujo procesal…</div>
         <div id="wf-modal" class="wf-modal" onclick="if(event.target===this)wfCloseActivity()">
@@ -176,6 +176,7 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
             <div id="wf-modal-body" class="wf-modal__body"></div>
           </div>
         </div>
+      </div>
       </div>
       <div id="wf-legend" class="wf-legend"></div>
     </div>
@@ -237,6 +238,36 @@ window.addEventListener('DOMContentLoaded',()=>{ if(!window.vis){ const s=docume
                placeholder="Ej.: ¿qué plazos se incumplieron?" onkeydown="if(event.key==='Enter')wfChatSend()">
         <button class="vis-ctrl-btn" id="wf-chat-send" onclick="wfChatSend()" style="flex-shrink:0" aria-label="Enviar">➤</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ── HOJA DE LA PROVIDENCIA (IA explicable): documento | confianza, justificación y camino ── -->
+  <div id="hx-sheet" class="hx-dlg" hidden>
+    <div class="hx-dlg__scrim" onclick="hxSheetClose()"></div>
+    <div class="hx-sheet" role="dialog" aria-modal="true" aria-labelledby="hx-sheet-title" tabindex="-1">
+      <div class="hx-sheet__head">
+        <div class="hx-sheet__heading">
+          <p class="hx-kicker" id="hx-sheet-kicker"></p>
+          <h2 class="hx-sheet__title" id="hx-sheet-title"></h2>
+          <div class="hx-chips" id="hx-sheet-chips"></div>
+        </div>
+        <button type="button" class="vis-ctrl-btn" onclick="hxSheetClose()" aria-label="Cerrar la hoja">✕</button>
+      </div>
+      <div class="hx-sheet__body" id="hx-sheet-body"></div>
+    </div>
+  </div>
+  <!-- Subventana: cada paso de «¿Cómo llegó a este texto?» y «Ver COGEP» abren aquí su fuente -->
+  <div id="hx-sub" class="hx-dlg hx-dlg--sub" hidden>
+    <div class="hx-dlg__scrim" onclick="hxSubClose()"></div>
+    <div class="hx-subwin" role="dialog" aria-modal="true" aria-labelledby="hx-sub-title" tabindex="-1">
+      <div class="hx-sheet__head">
+        <div class="hx-sheet__heading">
+          <p class="hx-kicker" id="hx-sub-kicker"></p>
+          <h3 class="hx-subwin__title" id="hx-sub-title"></h3>
+        </div>
+        <button type="button" class="vis-ctrl-btn" onclick="hxSubClose()" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="hx-subwin__body" id="hx-sub-body"></div>
     </div>
   </div>
 </div>

@@ -22,7 +22,7 @@ from typing import Any, Callable
 from pilot.xai.harness.hubs import Hub, Registro, Skill, coincide, terminos
 
 try:
-    from pilot.xai.harness.drafting import nice_label
+    from pilot.xai.harness.etiquetas import nice_label
 except Exception:                                   # pragma: no cover - el asistente funciona sin el harness
     def nice_label(label: str) -> str:
         t = str(label or "").strip().lower()

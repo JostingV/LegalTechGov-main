@@ -1066,15 +1066,16 @@ def get_expediente(file: str = ""):
 
     acts = data.get("actividades") or []
     ordered = sorted(acts, key=lambda a: str(a.get("FechaProvidencia") or ""))
-    pasos, refs, seen = [], [], set()
+    pasos = []
     for i, a in enumerate(ordered, 1):
-        node = _grafo_node(a.get("IdGrafoFlujoEstructura"))
         paso = dict(a)
         paso["seq"] = i
-        paso["nodeId"] = node
+        paso["nodeId"] = _grafo_node(a.get("IdGrafoFlujoEstructura"))
         pasos.append(paso)
-        if node and node not in seen:
-            seen.add(node); refs.append(node)
+    # Módulo 06: las que SATJE no ubicó se ubican por su nombre (marcadas en «ubicacion»).
+    from pilot.xai.harness.ubicacion import ubicar
+    ubicar(pasos, _harness_workflow(_causa_flujo(data)), cand.stem)
+    refs = list(dict.fromkeys(p["nodeId"] for p in pasos if p["nodeId"]))
 
     _attach_explanations(data, pasos)
     label, juicio = _causa_label(data, name)
@@ -3566,10 +3567,11 @@ _LAW_PDF = next(iter(sorted((DATA_DIR / "law").glob("*COGEP*.pdf"))), None) if (
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  Harness XAI — continuación verificable del proceso (sin LLM).
-#  Modo validación: corta la causa en una etapa y compara la providencia
-#  generada con la real. Modo continuación: desbloquea la etapa siguiente.
-#  Paquete: pilot/xai/harness · Caché OCR: /data/LegalCase/.harness_cache
+#  Harness XAI — IA explicable · vía API, sin entrenamiento.
+#  Verificar: corta la causa tras una actuación y compara la providencia
+#  redactada con la real. Continuar: desbloquea la etapa siguiente.
+#  Solo POST /api/harness/generar llama al modelo (una vez por punto).
+#  Paquete: pilot/xai/harness · Caché: /data/LegalCase/.harness_cache
 # ═══════════════════════════════════════════════════════════════════
 from pilot.xai.harness import service as _harness
 _HARNESS_WF: dict = {}
@@ -3619,7 +3621,7 @@ def _harness_call(fn, *args, **kwargs):
     try:
         return fn(_harness_deps(), *args, **kwargs)
     except _harness.HarnessError as exc:
-        return JSONResponse(status_code=400, content={"error": str(exc)})
+        return JSONResponse(status_code=exc.estado, content={"error": str(exc), **exc.detalle})
 
 
 def _harness_file(file):
@@ -3647,12 +3649,14 @@ def get_harness_documentos(file: str = "", ocr: int = 1):
 
 @app.get("/api/harness/opciones", summary="Harness XAI · opciones ordenadas y explicadas en el punto de decisión", tags=["Harness XAI"])
 def get_harness_opciones(file: str = "", modo: str = "validacion", corte: str = "", fecha: str = "", limite: int = 15,
-                         ruta: str = ""):
-    """ruta: nodos BPMN ya elegidos por el juez en continuación (separados por coma), hasta un evento FIN."""
+                         ruta: str = "", aceptadas: str = ""):
+    """ruta: nodos BPMN ya elegidos por el juez en continuación (separados por coma), hasta un evento FIN.
+    aceptadas: «paso:id» de las providencias generadas que el juez aceptó (se leen de la caché, sin llamar a la API)."""
     if not _harness_file(file):
         return JSONResponse(status_code=400, content={"error": "indique la causa (file)"})
     return _harness_call(_harness.options, _harness_file(file), modo, corte or None, fecha or None,
-                         limit=max(1, min(int(limite), 400)), ruta=ruta[:4000] or None)
+                         limit=max(1, min(int(limite), 400)), ruta=ruta[:4000] or None, aceptadas=aceptadas[:4000] or None,
+                         posteriores=True)
 
 
 @app.get("/api/harness/ruta-optima", summary="Harness XAI · rutas al evento FIN (recomendada, rápida, corta) validadas paso a paso",
@@ -3681,14 +3685,58 @@ def _harness_warm():
 app.router.on_startup.append(lambda: threading.Thread(target=_harness_warm, name="harness-warm", daemon=True).start())
 
 
-@app.post("/api/harness/ejecutar", summary="Harness XAI · evalúa la opción del juez, redacta la providencia y la compara", tags=["Harness XAI"])
-def post_harness_ejecutar(request: Request, file: str = "", modo: str = "validacion", opcion: str = "",
-                          corte: str = "", fecha: str = "", ocr: int = 0, ruta: str = ""):
+@app.post("/api/harness/generar", summary="Harness XAI · redacta la providencia de la actividad elegida (API, con caché)",
+          tags=["Harness XAI"])
+def post_harness_generar(request: Request, file: str = "", modo: str = "validacion", opcion: str = "", corte: str = "",
+                         fecha: str = "", ocr: int = 0, ruta: str = "", aceptadas: str = "", confirmar: int = 0):
+    """Única ruta que llama al modelo: una vez por causa, punto, actividad, modelo y versión de las instrucciones."""
     if not _harness_file(file) or not opcion:
-        return JSONResponse(status_code=400, content={"error": "indique la causa (file) y la opción (opcion)"})
+        return JSONResponse(status_code=400, content={"error": "indique la causa (file) y la actividad (opcion)"})
     actor = principal_of(request).usuario or "harness"
-    return _harness_call(_harness.run, _harness_file(file), modo, opcion, corte or None, fecha or None,
-                         ocr=bool(ocr), actor=actor, ruta=ruta[:4000] or None)
+    return _harness_call(_harness.generate, _harness_file(file), modo, opcion, corte or None, fecha or None,
+                         ocr=bool(ocr), ruta=ruta[:4000] or None, aceptadas=aceptadas[:4000] or None,
+                         confirmar=bool(confirmar), actor=actor)
+
+
+@app.get("/api/harness/providencia", summary="Harness XAI · providencia real ya dictada (HTML saneado, texto y PDF)",
+         tags=["Harness XAI"])
+def get_harness_providencia(file: str = "", seq: int = 0):
+    if not _harness_file(file) or seq < 1:
+        return JSONResponse(status_code=400, content={"error": "indique la causa (file) y la actuación (seq)"})
+    return _harness_call(_harness.real_document, _harness_file(file), seq)
+
+
+def _harness_pdf(path):
+    from fastapi.responses import FileResponse
+    return FileResponse(path, media_type="application/pdf", content_disposition_type="inline",
+                        filename=Path(path).name, headers={"Cache-Control": "private, max-age=300"})
+
+
+@app.get("/api/harness/pdf", summary="Harness XAI · PDF de la causa (solo los listados en su carpeta)", tags=["Harness XAI"])
+def get_harness_pdf(file: str = "", doc: str = ""):
+    if not _harness_file(file) or not doc or "/" in doc or "\\" in doc:
+        return JSONResponse(status_code=400, content={"error": "indique la causa (file) y el documento (doc)"})
+    try:
+        return _harness_pdf(_harness.case_pdf(_harness_deps(), _harness_file(file), doc))
+    except _harness.HarnessError as exc:
+        return JSONResponse(status_code=exc.estado, content={"error": str(exc)})
+
+
+@app.get("/api/harness/cogep-pdf", summary="Harness XAI · texto oficial del COGEP (PDF)", tags=["Harness XAI"])
+def get_harness_cogep_pdf():
+    if not _LAW_PDF or not _LAW_PDF.exists():
+        return JSONResponse(status_code=404, content={"error": "No está cargado el PDF del COGEP."})
+    return _harness_pdf(_LAW_PDF)
+
+
+@app.get("/api/harness/flujo-pdf", summary="Harness XAI · diagrama oficial del procedimiento (PDF)", tags=["Harness XAI"])
+def get_harness_flujo_pdf(flujo: str = "141"):
+    if not re.fullmatch(r"\d{1,4}", flujo or ""):
+        return JSONResponse(status_code=400, content={"error": "flujo inválido"})
+    found = next((p for p in sorted(WF_DIR.glob("*.pdf")) if p.name.startswith(f"[{flujo}]")), None) if WF_DIR.exists() else None
+    if found is None:
+        return JSONResponse(status_code=404, content={"error": f"No está el PDF del flujo {flujo}."})
+    return _harness_pdf(found)
 
 
 @app.get("/api/harness/evaluacion", summary="Harness XAI · validación en lote (cada corte de cada causa)", tags=["Harness XAI"])

@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 from pilot.zerotrust.politica import ADMIN, JUEZ, regla_para
 from pilot.workflow.mapping import match_activity
@@ -19,7 +20,8 @@ from pilot.xai.harness.compare import compare, rouge_l, tokens
 from pilot.xai.harness.dates import date_in_filename, find_dates, words_to_int
 from pilot.xai.harness.documents import (_initial_claim, acta_citacion, acta_citacion_fallida, acta_resumen, contestacion,
                                          demanda, document_kind, expel_entries, header, link_paso)
-from pilot.xai.harness.drafting import draft, fecha_larga, juicio_fmt
+from pilot.xai.harness import redaccion
+from pilot.xai.harness.etiquetas import juicio_fmt
 from pilot.xai.harness.flow import ProcessModel
 from pilot.xai.harness.ranking import CaseState, Corpus, evaluate_check, rank
 
@@ -256,36 +258,13 @@ class FlowAndRankingTest(unittest.TestCase):
         self.assertEqual(family_of("ALGO NUEVO")["id"], "actuacion")
 
 
-class DraftAndCompareTest(unittest.TestCase):
+class CompareTest(unittest.TestCase):
     CTX = {"juicio": "01333202200577", "judicatura": "UNIDAD JUDICIAL CIVIL CUENCA", "ciudad": "Cuenca",
-           "fecha": date(2022, 6, 8), "final": {"fecha": "2022-05-12", "familia": "sentencia_aceptar", "nombre": "SENTENCIA"},
-           "citas": {}}
+           "fecha": date(2022, 6, 8), "final": {"fecha": "2022-05-12", "familia": "sentencia_aceptar", "nombre": "SENTENCIA"}}
 
-    def test_draft_razon_ejecutoria(self):
-        opt = {"actividad": "EJECUTORIA", "articulos": ["Art. 99"], "emisor": "secretario"}
-        d = draft(opt, self.CTX)
-        self.assertIn("Juicio No. 01333-2022-00577", d["texto"])
-        self.assertIn("miércoles 8 de junio del 2022", d["texto"])
-        self.assertIn("12 de mayo del 2022", d["texto"])
-        self.assertIn("ejecutoriada por el Ministerio de la Ley", d["texto"])
-        self.assertNotIn("PEREZ", d["texto"])          # sin nombres de funcionarios
+    def test_case_number_format(self):
         self.assertEqual(juicio_fmt("09U02202300439"), "09U02-2023-00439")
-        self.assertEqual(fecha_larga("2022-06-08"), "miércoles 8 de junio del 2022")
-
-    def test_draft_citation_razon_and_hearing_record(self):
-        ctx = {**self.CTX, "demandado": "PALACIOS CHACA JOSE",
-               "citacion": {"citado": "PALACIOS CHACA JOSE", "modalidad": "boleta", "fecha": "2022-02-17",
-                            "termino_contestacion": 15, "articulo_termino": "Art. 333", "vence": "2022-03-10", "vencido": True}}
-        d = draft({"actividad": "CITACION REALIZADA", "articulos": ["Art. 53"]}, ctx)
-        self.assertIn("practicada en legal y debida forma mediante boleta el 17 de febrero del 2022", d["texto"])
-        self.assertIn("artículo 333 numeral 3 del COGEP, feneció el 10 de marzo del 2022", d["texto"])
-        acta = draft({"actividad": "ACTA DE AUDIENCIA UNICA (COGEP)", "articulos": []},
-                     {**ctx, "audiencia_convocada": {"fecha": "2022-05-09", "hora": "15:00"},
-                      "contestacion": {"art153_numerales": [7]}})["texto"]
-        self.assertTrue(acta.startswith("ACTA RESUMEN AUDIENCIA ÚNICA"))
-        self.assertIn("CUENCA , 09-05-2022", acta)
-        self.assertIn("Caducidad. SI", acta)
-        self.assertIn("4.4 Decisión o resolución del juzgador: [se registra en la audiencia]", acta)   # nunca se supone
+        self.assertEqual(juicio_fmt("01333202200577"), "01333-2022-00577")
 
     def test_compare_identical_and_different(self):
         real = ("Juicio No. 01333-2022-00577\nUNIDAD JUDICIAL CIVIL CUENCA. Cuenca, miércoles 8 de junio del 2022.\n"
@@ -316,10 +295,12 @@ class ServiceTest(unittest.TestCase):
         data = {"juicio": "01333202200577", "pasos": CASE}
         (root / "01333202200577.json").write_text(json.dumps(data), encoding="utf-8")
         kb = {"actos": [{"id": "act_ejecutoria", "nombre": "Ejecutoría", "keywords": ["EJECUTORIA"]}]}
+        self.sim = redaccion.ClienteSimulado()
         self.deps = H.Deps(cases_dir=root, kb=kb, workflow_for=lambda code: workflow,
                            load_case=lambda f: json.loads((root / f).read_text(encoding="utf-8")),
                            list_cases=lambda: ["01333202200577.json"], business_days=bdays,
-                           match_activity=match_activity, today=lambda: date(2022, 9, 1))
+                           match_activity=match_activity, today=lambda: date(2022, 9, 1),
+                           redactor=self.sim, ia=redaccion.configuracion({}))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -330,22 +311,28 @@ class ServiceTest(unittest.TestCase):
         opts = H.options(self.deps, "01333202200577.json", "validacion", "1.4")
         self.assertEqual(opts["recomendada"]["actividad"], "EJECUTORIA")
         self.assertEqual(opts["ocultas"], 1)
-        res = H.run(self.deps, "01333202200577.json", "validacion", "ejec", "1.4")
-        self.assertEqual(res["referencia_real"]["relacion"], "misma_opcion")
-        self.assertEqual(res["metrica"]["tipo"], "efectividad")
-        self.assertGreaterEqual(res["metrica"]["valor"], 0.7)
-        self.assertTrue(res["trazabilidad"]["sin_llm"])
+        res = H.generate(self.deps, "01333202200577.json", "validacion", "ejec", "1.4")
+        self.assertEqual(res["real"]["relacion"], "misma_opcion")
+        self.assertFalse(res["real"]["difiere"])
+        self.assertIn("ejecutoriada", res["real"]["texto"])                    # la hoja muestra la real al lado
+        self.assertIsNotNone(res["comparacion"])
+        self.assertTrue(res["confianza"]["componentes"]["parecido"]["disponible"])
+        self.assertTrue(res["simulado"])
+        self.assertEqual(res["actividad"]["clase"], "razon")
+        self.assertEqual(res["firma"], "secretaría")
+        self.assertEqual(self.sim.llamadas, 1)
 
     def test_mode_continuation_and_errors(self):
         opts = H.options(self.deps, "01333202200577.json", "continuacion")
         self.assertEqual(opts["etapa_desbloqueada"], "1.6. EJECUCION")
         self.assertEqual(opts["recomendada"]["actividad"], "INICIO DE EJECUCION")
-        res = H.run(self.deps, "01333202200577.json", "continuacion", "inic")
-        self.assertEqual(res["metrica"]["tipo"], "confianza")   # no hay documento real de la ejecución
+        res = H.generate(self.deps, "01333202200577.json", "continuacion", "inic")
+        self.assertIsNone(res["real"])                                          # en Continuar no hay real
+        self.assertFalse(res["confianza"]["componentes"]["parecido"]["disponible"])
         with self.assertRaises(H.HarnessError):
             H.options(self.deps, "01333202200577.json", "validacion", "1.6")
         with self.assertRaises(H.HarnessError):
-            H.run(self.deps, "01333202200577.json", "validacion", "conv", "1.4")
+            H.generate(self.deps, "01333202200577.json", "validacion", "nada", "1.4")
 
 
 class RouteToEndTest(unittest.TestCase):
@@ -373,19 +360,28 @@ class RouteToEndTest(unittest.TestCase):
         self.assertTrue(two["fin_disponible"])
         end = next(o for o in two["opciones"] + two["resto"] if o["grupo"] == "fin")
         self.assertEqual(end["nodeId"], "end1")
-        res = H.run(self.deps, self.F, "continuacion", "end1", ruta="inic,mand,res")
-        self.assertEqual(res["conclusion"]["actividad"], "RESOLUCION DE AUDIENCIA DE EJECUCION")
-        self.assertTrue(res["conclusion"]["tipo"])
-        texto = res["providencia"]["texto"]
-        self.assertIn("DECLARA CONCLUIDO EL PROCESO", texto)
-        self.assertIn("Resolución de audiencia de ejecución", texto)
+        res = H.generate(self.deps, self.F, "continuacion", "end1", ruta="inic,mand,res")
+        self.assertEqual(res["actividad"]["grupo"], "fin")
+        self.assertTrue(res["documento"])
         self.assertEqual(len(res["ruta"]), 3)
-        self.assertIsNone(res["referencia_real"])                             # no existe cierre real con qué comparar
-        self.assertEqual(res["metrica"]["tipo"], "confianza")                 # corpus de una sola causa: sin trayectorias
-        self.assertGreater(res["confianza"]["confianza"], 0)
-        self.assertLessEqual(res["confianza"]["confianza"], 1)
-        again = H.run(self.deps, self.F, "continuacion", "end1", ruta="inic,mand,res")   # determinista, también desde caché
-        self.assertEqual(again["trazabilidad"]["resultado_hash"], res["trazabilidad"]["resultado_hash"])
+        self.assertEqual(res["paso"], 4)
+        self.assertIsNone(res["real"])                                        # no existe cierre real con qué comparar
+        self.assertGreater(res["confianza"]["valor"], 0)
+        self.assertLessEqual(res["confianza"]["valor"], 1)
+        again = H.generate(self.deps, self.F, "continuacion", "end1", ruta="inic,mand,res")   # desde la caché
+        self.assertTrue(again["desde_cache"])
+        self.assertEqual((again["id"], again["documento"]), (res["id"], res["documento"]))
+        self.assertEqual(self.sim.llamadas, 1)
+
+    def test_route_does_not_draft(self):
+        # La ruta especulada (y la del Asistente COGEP) usa señales mínimas: ni redacción ni llamadas al modelo.
+        with mock.patch.object(redaccion, "cliente_por_defecto", side_effect=AssertionError("la ruta no debe redactar")):
+            opts = H.options(self.deps, self.F, "continuacion", ruta="inic,mand,res")
+            plan = H.optimal_route(self.deps, self.F)
+        self.assertTrue(opts["fin_disponible"])
+        self.assertTrue(all(r["senal"] and "texto" not in r for r in opts["ruta"]))
+        self.assertIn("recomendada", plan["rutas"])
+        self.assertEqual(self.sim.llamadas, 0)
 
     def test_route_errors(self):
         with self.assertRaises(H.HarnessError):
@@ -429,7 +425,7 @@ class CorpusPathsTest(unittest.TestCase):
     def test_cross_case_compare_skips_facts(self):
         text = "VISTOS: se declara concluido el proceso y se dispone su archivo definitivo.- Notifíquese."
         res = compare(text, text, family="fin", real_family="fin", real_date=None, draft_date=None,
-                      ctx=DraftAndCompareTest.CTX, cross_case=True)
+                      ctx=CompareTest.CTX, cross_case=True)
         self.assertIsNone(res["componentes"].get("hechos"))
         self.assertAlmostEqual(res["efectividad"], 1.0, places=3)
 
@@ -437,13 +433,17 @@ class CorpusPathsTest(unittest.TestCase):
 class GatewayTest(unittest.TestCase):
     def test_harness_routes_are_case_scoped(self):
         for method, path in (("GET", "/api/harness/causa"), ("GET", "/api/harness/documentos"),
-                             ("GET", "/api/harness/opciones"), ("POST", "/api/harness/ejecutar"),
-                             ("GET", "/api/harness/ruta-optima")):
+                             ("GET", "/api/harness/opciones"), ("POST", "/api/harness/generar"),
+                             ("GET", "/api/harness/ruta-optima"), ("GET", "/api/harness/providencia"),
+                             ("GET", "/api/harness/pdf")):
             rule = regla_para(method, path)
-            self.assertEqual((set(rule.roles), rule.causa), ({JUEZ}, "file"))
+            self.assertEqual((set(rule.roles), rule.causa), ({JUEZ}, "file"))   # solo el juez asignado a la causa
         self.assertEqual(set(regla_para("GET", "/api/harness/evaluacion").roles), {ADMIN})
-        skills = regla_para("GET", "/api/harness/skills")          # catálogo público del sistema, sin datos de causas
-        self.assertEqual((set(skills.roles), skills.causa), ({JUEZ, ADMIN}, ""))
+        self.assertIsNone(regla_para("POST", "/api/harness/ejecutar"))           # retirada: se deniega
+        self.assertIsNone(regla_para("GET", "/api/harness/generar"))             # generar solo por POST
+        for path in ("/api/harness/skills", "/api/harness/cogep-pdf", "/api/harness/flujo-pdf"):
+            rule = regla_para("GET", path)                    # conocimiento público del sistema, sin datos de causas
+            self.assertEqual((set(rule.roles), rule.causa), ({JUEZ, ADMIN}, ""))
 
 
 if __name__ == "__main__":

@@ -9,3 +9,4 @@ PyJWT[crypto]==2.15.1
 cryptography==50.0.2
 httpx==0.28.1
 rfc8785==0.1.4
+anthropic==2.25.0

@@ -57,7 +57,7 @@ LegalTechGov-main/
 │   │   ├── blockchain/         #   huella, Merkle, registro de lotes y cliente Fabric
 │   │   ├── workflow/           #   6 agentes deterministas y servicio de evaluación
 │   │   ├── opendata/           #   agregados anónimos y catálogo DCAT
-│   │   ├── xai/                #   extracción documental, OCR, índice legal y Harness XAI
+│   │   ├── xai/                #   extracción documental, OCR, índice legal y Harness XAI (redacción vía API)
 │   │   ├── causas.py           #   índice de causas y asignaciones
 │   │   ├── cogep_chat.py       #   asistente COGEP determinista
 │   │   ├── db.py               #   las 7 tablas de PostgreSQL
@@ -139,10 +139,45 @@ El piloto integra los cuatro pilares sobre una base pequeña y explicable:
 - **Open Data:** agregados anónimos de evaluaciones revisadas, catálogo DCAT y
   verificación contra Fabric.
 
+### IA explicable vía API, sin entrenamiento (Harness XAI)
+
+Sobre el diagrama del procedimiento sumario (flujo 141), el juez elige una
+causa y la recorre de tres maneras:
+
+- **Recorrido real:** lo dictado. Cada actuación realizada tiene borde de tinta y
+  su número de paso; un clic muestra su providencia.
+- **Verificar:** cada clic oculta una actuación más.
+- **Continuar:** avanza por una ruta propia hasta el FIN.
+
+**Solo el clic en una actividad siguiente llama a la API** y abre la hoja.
+Elegir la causa, Verificar, Continuar, repetir un clic o reabrir lo aceptado no
+gasta tokens. En la hoja, el modelo redacta el borrador; el código verifica las
+normas citadas y los elementos exigidos, y calcula la confianza con una fórmula
+documentada; el juez decide y firma.
+
+Antes de salir, los datos personales se reemplazan por seudónimos, que la hoja
+restituye en pantalla. En Verificar, el modelo no recibe nada posterior al punto
+elegido.
+
+Configuración en `.env` (ver `.env.example`):
+
+| Variable | Valor por omisión |
+|---|---|
+| `HARNESS_IA_MODO` | `simulado`: sin red ni costo, visible en pantalla. `api` usa la clave |
+| `ANTHROPIC_API_KEY` | vacía; nunca llega al navegador ni a los registros |
+| `HARNESS_IA_MODELO_AUTO` / `HARNESS_IA_ESFUERZO_AUTO` | `claude-sonnet-5-6` / `medium` (autos, razones, actas, oficios) |
+| `HARNESS_IA_MODELO_SENTENCIA` / `HARNESS_IA_ESFUERZO_SENTENCIA` | `claude-opus-5-6` / `high` (sentencias y resoluciones) |
+
+Cada llamada registra modelo y tokens en la bitácora (`harness_ia` en
+`storage/data/bitacora.json`), sin texto de la causa. La vista previa de lo que se enviaría, sin enviarlo:
+`docker compose run --rm --no-deps -v ./backend/tests:/app/tests:ro --entrypoint python app -m tests.vista_previa_ia --todas`.
+Detalle, fórmula de la confianza y límites: [docs/XAI_IMPLEMENTACION.md, sección 9](docs/XAI_IMPLEMENTACION.md#9-harness-xai-redacción-de-la-providencia-vía-api).
+
 Documentación:
 
 - [Arquitectura del piloto](docs/ARQUITECTURA_PILOTO.md): diagrama, roles, los cuatro pilares, base de datos y guion de demostración.
 - [ADR-019](docs/adr/ADR-019-arquitectura-simple-del-piloto.md): decisión de arquitectura y lo que se retiró.
+- [IA explicable (XAI)](docs/XAI_IMPLEMENTACION.md): evaluación determinista y, en la sección 9, la redacción vía API del Harness.
 - [Documentos históricos](docs/historico/): la arquitectura anterior (ADR 015–018).
 
 ## Navegación y temas
