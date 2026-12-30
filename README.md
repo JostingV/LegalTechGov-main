@@ -177,10 +177,13 @@ Configuración en `.env` (ver `.env.example`):
 
 | Variable | Valor por omisión |
 |---|---|
-| `HARNESS_IA_MODO` | `simulado`: sin red ni costo, visible en pantalla. `api` usa la clave |
-| `ANTHROPIC_API_KEY` | vacía; nunca llega al navegador ni a los registros |
+| `ANTHROPIC_API_KEY` | vacía; nunca llega al navegador ni a los registros. Basta con ponerla para redactar por la API |
+| `HARNESS_IA_MODO` | vacío (automático): `api` si hay clave, `simulado` si no (sin red ni costo, visible en pantalla). `simulado` lo fuerza aunque haya clave |
 | `HARNESS_IA_MODELO_AUTO` / `HARNESS_IA_ESFUERZO_AUTO` | `claude-sonnet-5-6` / `medium` (autos, razones, actas, oficios) |
 | `HARNESS_IA_MODELO_SENTENCIA` / `HARNESS_IA_ESFUERZO_SENTENCIA` | `claude-opus-5-6` / `high` (sentencias y resoluciones) |
+| `HARNESS_IA_MAX_TOKENS_AUTO` / `HARNESS_IA_MAX_TOKENS_SENTENCIA` | `32000` / `64000` |
+
+Tras cambiar la clave: `docker compose up -d app`. El rótulo del Harness pasa de «Modo simulado» a «Vía API de Anthropic».
 
 Cada llamada registra modelo y tokens en la bitácora (`harness_ia` en
 `storage/data/bitacora.json`), sin texto de la causa. La vista previa de lo que se enviaría, sin enviarlo:

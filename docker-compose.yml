@@ -32,13 +32,16 @@ x-app-env: &app-env
   FABRIC_TOKEN_FILE: /certs/fabric.token
   ASSIGNMENTS_FILE: /app/seed/case_assignments.json
   DATA_DIR: /data
-  # Harness XAI · redacción por la API de Anthropic (módulo 06). Sin clave la aplicación arranca igual.
-  HARNESS_IA_MODO: ${HARNESS_IA_MODO:-simulado}
+  # Harness XAI · redacción por la API de Anthropic (módulo 06). Con ANTHROPIC_API_KEY en .env usa la API;
+  # sin clave, el modo simulado (la aplicación arranca igual). HARNESS_IA_MODO=simulado lo fuerza aunque haya clave.
+  HARNESS_IA_MODO: ${HARNESS_IA_MODO:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   HARNESS_IA_MODELO_AUTO: ${HARNESS_IA_MODELO_AUTO:-claude-sonnet-5-6}
   HARNESS_IA_ESFUERZO_AUTO: ${HARNESS_IA_ESFUERZO_AUTO:-medium}
+  HARNESS_IA_MAX_TOKENS_AUTO: ${HARNESS_IA_MAX_TOKENS_AUTO:-32000}
   HARNESS_IA_MODELO_SENTENCIA: ${HARNESS_IA_MODELO_SENTENCIA:-claude-opus-5-6}
   HARNESS_IA_ESFUERZO_SENTENCIA: ${HARNESS_IA_ESFUERZO_SENTENCIA:-high}
+  HARNESS_IA_MAX_TOKENS_SENTENCIA: ${HARNESS_IA_MAX_TOKENS_SENTENCIA:-64000}
 
 services:
 

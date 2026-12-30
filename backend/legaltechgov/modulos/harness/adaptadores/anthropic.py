@@ -22,7 +22,7 @@ BETA_RESPALDO = "server-side-fallback-2026-07-01"
 
 
 class ClienteAnthropic:
-    """Cliente real (SDK oficial ``anthropic``). Solo se crea con HARNESS_IA_MODO=api y clave."""
+    """Cliente real (SDK oficial ``anthropic``). Solo se crea en modo API con ANTHROPIC_API_KEY."""
     modo = "api"
 
     def __init__(self, clave: str, timeout: float = 900.0):
@@ -51,10 +51,15 @@ class ClienteAnthropic:
             raise RedaccionError("limite", "La API limitó las solicitudes (cuota o velocidad). Intente en unos minutos.", estado=429)
         except a.BadRequestError as exc:
             raise RedaccionError("solicitud_rechazada", f"La API rechazó la solicitud: {_mensaje_api(exc)}", estado=502)
+        except a.APITimeoutError:
+            raise RedaccionError("tiempo", "La API no terminó la redacción a tiempo. Intente de nuevo.", estado=504)
         except a.APIConnectionError:
             raise RedaccionError("sin_conexion", "No se pudo conectar con la API de Anthropic.", estado=503)
         except a.APIStatusError as exc:
-            raise RedaccionError("error_api", f"La API respondió con error {exc.status_code}. Intente de nuevo.", estado=502)
+            # Un error a mitad del streaming llega con el estado 200 de la respuesta ya abierta (p. ej., sobrecarga).
+            inicio = ("La API interrumpió la respuesta" if exc.status_code == 200
+                      else f"La API respondió con error {exc.status_code}")
+            raise RedaccionError("error_api", f"{inicio} ({_mensaje_api(exc)}). Intente de nuevo.", estado=502)
         uso = _uso(msg)
         log.info("harness IA: modelo=%s esfuerzo=%s stop=%s entrada=%s salida=%s cache_lectura=%s cache_escritura=%s",
                  msg.model, esfuerzo, msg.stop_reason, uso["input_tokens"], uso["output_tokens"],

@@ -1,4 +1,4 @@
-"""Elige el redactor según el entorno: simulado, o la API de Anthropic si hay clave."""
+"""Elige el redactor según el entorno: la API de Anthropic si hay clave (o HARNESS_IA_MODO=api); si no, el simulado."""
 
 from __future__ import annotations
 

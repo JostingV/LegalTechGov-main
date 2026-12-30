@@ -1,8 +1,9 @@
 """Redacción de la providencia: instrucciones, esquema JSON de la salida, configuración por clase de documento y validación de la respuesta.
 
 Configuración desde el entorno (.env → docker-compose):
-  HARNESS_IA_MODO              simulado (por omisión) | api
   ANTHROPIC_API_KEY            clave de la API; nunca se registra ni llega al navegador
+  HARNESS_IA_MODO              vacío o «auto» (por omisión): api si hay clave, simulado si no
+                               simulado: sin red aunque haya clave · api: exige la clave
   HARNESS_IA_MODELO_AUTO       autos, razones, actas y oficios      (claude-sonnet-5-6)
   HARNESS_IA_ESFUERZO_AUTO                                          (medium)
   HARNESS_IA_MODELO_SENTENCIA  sentencias y resoluciones            (claude-opus-5-6)
@@ -74,9 +75,14 @@ Responde solo con el JSON pedido: documento (el texto completo), articulos_citad
 
 def configuracion(env=None) -> dict:
     env = os.environ if env is None else env
-    modo = (env.get("HARNESS_IA_MODO") or "simulado").strip().lower()
-    if modo not in ("simulado", "api"):
-        modo = "simulado"
+    clave = bool((env.get("ANTHROPIC_API_KEY") or "").strip())
+    pedido = (env.get("HARNESS_IA_MODO") or "").strip().lower()
+    if pedido in ("simulado", "api"):
+        modo, automatico = pedido, False
+    elif pedido in ("", "auto"):
+        modo, automatico = ("api" if clave else "simulado"), True     # basta con poner la clave
+    else:
+        modo, automatico = "simulado", False                          # valor desconocido: sin red
 
     def esfuerzo(nombre, defecto):
         v = (env.get(nombre) or defecto).strip().lower()
@@ -90,7 +96,8 @@ def configuracion(env=None) -> dict:
 
     return {
         "modo": modo,
-        "clave_configurada": bool((env.get("ANTHROPIC_API_KEY") or "").strip()),
+        "automatico": automatico,
+        "clave_configurada": clave,
         "clases": {
             "auto": {"modelo": (env.get("HARNESS_IA_MODELO_AUTO") or "claude-sonnet-5-6").strip(),
                      "esfuerzo": esfuerzo("HARNESS_IA_ESFUERZO_AUTO", "medium"),
@@ -111,12 +118,13 @@ def parametros(config: dict, clase: str) -> dict:
 def estado_publico(config: dict) -> dict:
     """Lo que la interfaz puede saber de la configuración (nunca la clave)."""
     listo = config["modo"] == "simulado" or config["clave_configurada"]
-    out = {"modo": config["modo"], "listo": listo, "clave_configurada": config["clave_configurada"],
+    out = {"modo": config["modo"], "automatico": config.get("automatico", False), "listo": listo,
+           "clave_configurada": config["clave_configurada"],
            "modelos": {k: {"modelo": v["modelo"], "esfuerzo": v["esfuerzo"]} for k, v in config["clases"].items()},
            "version_instrucciones": config["version_instrucciones"]}
     if not listo:
         out["falta"] = ("Modo API sin clave: defina ANTHROPIC_API_KEY en el archivo .env y reinicie el contenedor "
-                        "(docker compose up -d app). Mientras tanto puede usar HARNESS_IA_MODO=simulado.")
+                        "(docker compose up -d app). Mientras tanto, quite HARNESS_IA_MODO=api para usar el modo simulado.")
     return out
 
 

@@ -202,7 +202,7 @@ function hxPaintIa() {
   const m = ia.modelos || {};
   const mods = ['auto', 'sentencia'].filter(k => m[k]).map(k => `${k === 'auto' ? 'Autos' : 'Sentencias'}: ${m[k].modelo} (esfuerzo ${m[k].esfuerzo})`).join(' · ');
   let txt, cls, tip;
-  if (ia.modo === 'simulado') { txt = 'Modo simulado · sin llamadas a la API'; cls = 'is-sim'; tip = 'HARNESS_IA_MODO=simulado: la redacción la hace un cliente simulado; no se gastan tokens.'; }
+  if (ia.modo === 'simulado') { txt = 'Modo simulado · sin llamadas a la API'; cls = 'is-sim'; tip = (ia.automatico ? 'Sin ANTHROPIC_API_KEY en .env' : 'HARNESS_IA_MODO=simulado') + ': la redacción la hace un cliente simulado; no se gastan tokens.'; }
   else if (ia.listo) { txt = 'Vía API de Anthropic'; cls = 'is-api'; tip = mods + ` · instrucciones ${ia.version_instrucciones || ''}`; }
   else { txt = 'Modo API sin clave'; cls = 'is-warn'; tip = ia.falta || ''; }
   el.hidden = false; el.className = 'hx-ia ' + cls; el.textContent = txt; el.title = tip;

@@ -196,8 +196,8 @@ En **Continuar** no hay providencia real: los pesos efectivos son 0,35/0,75 ≈ 
 
 | Clase de documento | Modelo (`.env`) | Esfuerzo | `max_tokens` |
 |---|---|---|---|
-| Autos, razones, actas y oficios | `HARNESS_IA_MODELO_AUTO` = `claude-sonnet-5-6` | `HARNESS_IA_ESFUERZO_AUTO` = `medium` | 32 000 |
-| Sentencias y resoluciones | `HARNESS_IA_MODELO_SENTENCIA` = `claude-opus-5-6` | `HARNESS_IA_ESFUERZO_SENTENCIA` = `high` | 64 000 |
+| Autos, razones, actas y oficios | `HARNESS_IA_MODELO_AUTO` = `claude-sonnet-5-6` | `HARNESS_IA_ESFUERZO_AUTO` = `medium` | `HARNESS_IA_MAX_TOKENS_AUTO` = 32 000 |
+| Sentencias y resoluciones | `HARNESS_IA_MODELO_SENTENCIA` = `claude-opus-5-6` | `HARNESS_IA_ESFUERZO_SENTENCIA` = `high` | `HARNESS_IA_MAX_TOKENS_SENTENCIA` = 64 000 |
 
 La solicitud usa el SDK oficial `anthropic` con streaming. No fija temperatura, razonamiento ni `tool_choice`, que estos modelos rechazan. El esfuerzo va en `output_config.effort` y la salida estructurada en `output_config.format` (esquema JSON). Además activa el respaldo del servidor ante un rechazo (`fallbacks="default"`, beta `server-side-fallback-2026-07-01`). Antes de leer la respuesta se revisa `stop_reason`: un rechazo (`refusal`), el corte por longitud (`max_tokens`) o el esquema incumplido detienen la redacción con un mensaje en la hoja. El razonamiento cuenta dentro de `max_tokens`, por eso el tope es holgado.
 
@@ -218,7 +218,9 @@ No entra la fecha del día. Un borrador simulado nunca se sirve en modo API. Un 
 
 ### 9.8 Modo simulado y modo API
 
-`HARNESS_IA_MODO=simulado` (por omisión) usa un cliente sin red ni costo, y la pantalla lo indica («Modo simulado · sin llamadas a la API»). `HARNESS_IA_MODO=api` requiere `ANTHROPIC_API_KEY` en `.env`. Sin clave la aplicación arranca igual y la hoja explica qué falta.
+Por omisión el modo es automático: sin `ANTHROPIC_API_KEY` en `.env` se usa un cliente sin red ni costo, y la pantalla lo indica («Modo simulado · sin llamadas a la API»); con la clave se redacta por la API («Vía API de Anthropic»). Basta con poner la clave y recrear el contenedor (`docker compose up -d app`). `HARNESS_IA_MODO=simulado` fuerza el simulado aunque haya clave. `HARNESS_IA_MODO=api` exige la clave: sin ella la aplicación arranca igual y la hoja explica qué falta.
+
+El adaptador se prueba sin red con el SDK real y un transporte HTTP en memoria (`tests/test_generacion.py`, `ClienteAnthropicHttpTest`). La prueba cubre la petición tal como saldría, la lectura del streaming y cada error traducido. Con el SDK 2.25 la clave viaja en `Authorization: Bearer` y la versión de la API es `2026-10-21`.
 
 ### 9.9 Endpoints
 

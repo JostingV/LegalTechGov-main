@@ -415,6 +415,95 @@ class SinClaveTest(Base):
         self.assertEqual(redaccion.parametros(cfg, "sentencia")["esfuerzo"], "high")
         cfg = redaccion.configuracion({"HARNESS_IA_ESFUERZO_AUTO": "altísimo"})
         self.assertEqual(redaccion.parametros(cfg, "auto")["esfuerzo"], "medium")   # valor inválido: el de omisión
+        cfg = redaccion.configuracion({"HARNESS_IA_MAX_TOKENS_AUTO": "48000", "HARNESS_IA_MAX_TOKENS_SENTENCIA": ""})
+        self.assertEqual((redaccion.parametros(cfg, "auto")["max_tokens"], redaccion.parametros(cfg, "sentencia")["max_tokens"]),
+                         (48000, 64000))
+
+    def test_basta_con_la_clave(self):
+        # Sin HARNESS_IA_MODO: la clave decide. Con «simulado» explícito no se llama aunque haya clave.
+        casos = [({}, "simulado", True), ({"ANTHROPIC_API_KEY": "  "}, "simulado", True),
+                 ({"ANTHROPIC_API_KEY": "sk-x"}, "api", True), ({"HARNESS_IA_MODO": "auto", "ANTHROPIC_API_KEY": "sk-x"}, "api", True),
+                 ({"HARNESS_IA_MODO": "simulado", "ANTHROPIC_API_KEY": "sk-x"}, "simulado", False),
+                 ({"HARNESS_IA_MODO": " API "}, "api", False),
+                 ({"HARNESS_IA_MODO": "otro", "ANTHROPIC_API_KEY": "sk-x"}, "simulado", False)]
+        for env, modo, automatico in casos:
+            cfg = redaccion.configuracion(env)
+            self.assertEqual((cfg["modo"], cfg["automatico"]), (modo, automatico), env)
+            self.assertEqual(redaccion.estado_publico(cfg)["automatico"], automatico)
+        listo = redaccion.estado_publico(redaccion.configuracion({"ANTHROPIC_API_KEY": "sk-ant-secreta-123"}))
+        self.assertTrue(listo["listo"])
+        self.assertNotIn("sk-ant", json.dumps(listo))
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-ant-prueba-sin-red"}):
+            self.assertIsInstance(redactores.cliente_por_defecto(redaccion.configuracion()), ClienteAnthropic)   # sin red: solo se construye
+
+
+class ClienteAnthropicHttpTest(unittest.TestCase):
+    """El adaptador real con el SDK real y un transporte HTTP en memoria: la petición que saldría y su lectura."""
+
+    def setUp(self):
+        try:
+            import httpx2
+        except ImportError:                                    # el SDK 2.x trae httpx2; sin él no hay SDK que probar
+            self.skipTest("httpx2 no disponible")
+        import anthropic
+        self.peticiones, self.respuesta = [], None
+        real = anthropic.Anthropic
+
+        def manejador(req):
+            self.peticiones.append(req)
+            return self.respuesta(req)
+
+        fabrica = lambda **kw: real(**kw, http_client=httpx2.Client(transport=httpx2.MockTransport(manejador)))
+        with mock.patch("anthropic.Anthropic", fabrica):
+            self.cliente = ClienteAnthropic("sk-ant-prueba-sin-red")
+        self.httpx2 = httpx2
+
+    def _sse(self, stop="end_turn", texto='{"documento": "VISTOS: …", "articulos_citados": [], "datos_faltantes": []}', error=False):
+        ev = [{"type": "message_start", "message": {"id": "msg_x", "type": "message", "role": "assistant", "model": "claude-sonnet-5-6",
+                                                    "content": [], "stop_reason": None, "stop_sequence": None,
+                                                    "usage": {"input_tokens": 1200, "output_tokens": 1}}},
+              {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
+              {"type": "content_block_stop", "index": 0},
+              {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+              {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": texto}}]
+        ev += ([{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}] if error else
+               [{"type": "content_block_stop", "index": 1},
+                {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": 300}},
+                {"type": "message_stop"}])
+        cuerpo = "".join(f"event: {e['type']}\ndata: {json.dumps(e, ensure_ascii=False)}\n\n" for e in ev).encode()
+        return lambda req: self.httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=cuerpo)
+
+    def _generar(self):
+        return self.cliente.generar(modelo="claude-sonnet-5-6", esfuerzo="medium", sistema=redaccion.INSTRUCCIONES,
+                                    mensaje="<tarea>\n{}\n</tarea>", esquema=redaccion.ESQUEMA, max_tokens=32000)
+
+    def test_peticion_en_el_cable(self):
+        self.respuesta = self._sse()
+        r = self._generar()
+        req = self.peticiones[0]
+        cuerpo = json.loads(req.content)
+        self.assertEqual((req.method, req.url.path), ("POST", "/v1/messages"))
+        self.assertIn(BETA_RESPALDO, req.headers["anthropic-beta"])
+        self.assertTrue(cuerpo["stream"])
+        self.assertEqual(cuerpo["fallbacks"], "default")
+        self.assertEqual(cuerpo["output_config"]["format"]["schema"], redaccion.ESQUEMA)
+        self.assertFalse({"temperature", "top_p", "top_k", "thinking", "tool_choice"} & set(cuerpo))
+        self.assertEqual((r.datos["documento"], r.modelo, r.uso["output_tokens"]), ("VISTOS: …", "claude-sonnet-5-6", 300))
+
+    def test_errores_traducidos(self):
+        def http(codigo, tipo):
+            return lambda req: self.httpx2.Response(codigo, json={"type": "error", "error": {"type": tipo, "message": "detalle de la API"}})
+        for respuesta, codigo in [(http(401, "authentication_error"), "clave_invalida"), (http(404, "not_found_error"), "modelo_inexistente"),
+                                  (http(400, "invalid_request_error"), "solicitud_rechazada"),
+                                  (self._sse(error=True), "error_api"), (self._sse(stop="refusal", texto=""), "rechazo")]:
+            self.respuesta = respuesta
+            with self.assertRaises(RedaccionError) as err:
+                self._generar()
+            self.assertEqual(err.exception.codigo, codigo)
+        self.respuesta = self._sse(error=True)
+        with self.assertRaises(RedaccionError) as err:
+            self._generar()
+        self.assertIn("interrumpió la respuesta (Overloaded)", err.exception.mensaje)
 
 
 class RutaAceptadaTest(Base):
