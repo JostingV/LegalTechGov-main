@@ -24,7 +24,7 @@ from legaltechgov.modulos.harness.dominio.documentos import (
 from legaltechgov.modulos.harness.dominio.etiquetas import juicio_fmt
 from legaltechgov.modulos.harness.dominio.fechas import date_in_filename, find_dates, words_to_int
 from legaltechgov.modulos.harness.dominio.flujo import ProcessModel
-from legaltechgov.modulos.harness.dominio.ranking import CaseState, Corpus, evaluate_check, rank
+from legaltechgov.modulos.harness.dominio.ranking import CaseState, Corpus, evaluate_check, options_for, rank
 from legaltechgov.modulos.zerotrust.dominio.politica import ADMIN, JUEZ, regla_para
 
 
@@ -251,6 +251,31 @@ class FlowAndRankingTest(unittest.TestCase):
         self.assertIn("inactividad_seis_meses", aban["bloqueos"])
         # dejar-uno-fuera: la propia causa no aporta al corpus
         self.assertEqual(corpus.support(1, "EJECUTORIA", "ejecutoria", "otra.json")["causas"], 0)
+
+    def test_options_follow_inside_the_same_stage(self):
+        """Tras COMPLETAR Y/O ACLARAR (1.1) el proceso sigue en 1.1 (archivo o nueva calificación) o pasa a 1.2."""
+        wf = {"codigo": "141 SUMARIO", "nombre": "SUMARIO",
+              "stages": [{"id": "g1", "label": "1.1. CALIFICACIÓN", "numero": "1.1.", "x": 100},
+                         {"id": "g2", "label": "1.2. CITACIÓN Y/O NOTIFICACIÓN", "numero": "1.2.", "x": 200}],
+              "nodes": [node("calif", "CALIFICACION DE SOLICITUD Y/O DEMANDA", "g1"),
+                        node("comp", "COMPLETAR Y/O ACLARAR LA SOLICITUD Y/O DEMANDA", "g1", 10),
+                        node("arch", "ARCHIVO POR NO COMPLETAR DEMANDA", "g1", 20),
+                        node("cit", "CITACION REALIZADA", "g2")],
+              "flows": [{"source": "calif", "target": "cit"}, {"source": "comp", "target": "arch"},
+                        {"source": "comp", "target": "calif"}]}
+        model = ProcessModel(wf)
+        steps = model.trace([paso(1, "2024-05-02", "CALIFICACION DE SOLICITUD Y/O DEMANDA", "calif"),
+                             paso(2, "2024-05-10", "COMPLETAR Y/O ACLARAR LA SOLICITUD Y/O DEMANDA", "comp")])
+        unlocked = H._unlocked(model, model.reached(steps))
+        self.assertEqual(model.stage_num(unlocked), "1.2")
+        ids = {n["id"] for n in options_for(model, steps, unlocked)}
+        self.assertTrue({"arch", "calif", "cit"} <= ids)    # archivo y nueva calificación (arcos de COMPLETAR) y 1.2
+        self.assertNotIn("comp", ids)                        # ya cumplida y el diagrama no vuelve a ella
+        st = CaseState(steps=steps, docs=[], texts={}, reference=date(2024, 5, 20), business_days=bdays, materia="")
+        ranked = rank(model, st, corpus=None, case_name="x.json", cut_stage=0, unlocked=unlocked, evidence_texts=[])
+        arch = next(o for o in ranked if o["nodeId"] == "arch")
+        self.assertEqual((arch["etapa"], arch["componentes"]["flujo"]), ("1.1. CALIFICACIÓN", 1.0))
+        self.assertEqual(H._unlocked(model, None), 0)        # sin actuaciones de etapa: se abre la primera
 
     def test_family_catalog(self):
         self.assertEqual(family_of("RAZON DE EJECUTORIA")["id"], "ejecutoria")

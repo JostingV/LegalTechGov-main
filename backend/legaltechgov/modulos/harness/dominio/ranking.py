@@ -2,7 +2,8 @@
 
 Puntaje de una opción (0–1), con pesos declarados y sin aprendizaje:
 
-* flujo (0,30)     — arco BPMN desde una actividad ya cumplida, o pertenencia a la etapa desbloqueada.
+* flujo (0,30)     — arco BPMN desde la última actuación decisiva (el punto en que está el proceso), o
+                     pertenencia a la etapa actual o a la desbloqueada.
 * norma (0,35)     — precondiciones legales de la familia (cada una con su artículo).
 * corpus (0,20)    — frecuencia con que otras causas, en la misma etapa, siguieron con esa opción
                      (se excluye la causa evaluada: dejar-uno-fuera).
@@ -321,31 +322,43 @@ def _lcs_f1(a: list[str], b: list[str]) -> float:
 
 # ── Opciones y puntaje ────────────────────────────────────────────────────────────
 
+def punto_actual(steps: list[Step]) -> Step | None:
+    """Última actuación decisiva con lugar en el diagrama: el flujo sigue desde ella. Las anteriores ya quedaron
+    atrás (tras COMPLETAR → CALIFICACIÓN, el archivo por no completar ya no es la continuación)."""
+    return next((s for s in reversed(steps) if s.node_id and s.decisive), None)
+
+
 def options_for(model: ProcessModel, steps: list[Step], unlocked: int | None) -> list[dict]:
-    """Etapa desbloqueada + catálogo transversal; sin repetir nombres ni actividades ya cumplidas como decisivas."""
+    """Lo que puede seguir: la etapa actual, la desbloqueada (la siguiente) y el catálogo transversal, sin repetir nombres.
+
+    El proceso también avanza dentro de un mismo bloque (COMPLETAR Y/O ACLARAR LA DEMANDA → ARCHIVO POR NO COMPLETAR
+    DEMANDA, ambas en 1.1): de la etapa actual se ofrecen las actividades aún no cumplidas y las que el diagrama
+    conecta con el punto actual, aunque ya se hayan cumplido (COMPLETAR → CALIFICACIÓN de nuevo)."""
     visited = {s.node_id for s in steps if s.node_id}
     staged = []
+    cur = model.reached(steps)
+    if cur is not None:
+        punto = punto_actual(steps)
+        again = model.successors(punto.node_id) if punto else set()
+        staged = [{**n, "_grupo": "etapa"} for n in model.stage_nodes(cur) if n["id"] not in visited or n["id"] in again]
     if unlocked is not None:
-        staged = [{**n, "_grupo": "etapa"} for n in model.stage_nodes(unlocked)]
-    else:  # última etapa: siguientes actividades aún no cumplidas dentro de ella
-        cur = model.reached(steps)
-        if cur is not None:
-            staged = [{**n, "_grupo": "etapa"} for n in model.stage_nodes(cur) if n["id"] not in visited]
+        staged += [{**n, "_grupo": "etapa"} for n in model.stage_nodes(unlocked)]
     names = {norm_label(n["label"]) for n in staged}
     trans = [{**n, "_grupo": "transversal"} for n in model.transversal_nodes() if norm_label(n["label"]) not in names]
     return staged + trans
 
 
 def score_option(node: dict, *, model: ProcessModel, state: CaseState, corpus: Corpus | None, case_name: str,
-                 cut_stage: int | None, unlocked: int | None, evidence_texts: list[tuple[str, str]]) -> dict:
+                 cut_stage: int | None, evidence_texts: list[tuple[str, str]]) -> dict:
     fam = family_of(node["label"])
     visited = [s for s in state.steps if s.node_id]
-    # flujo
-    preds = [s for s in visited if node["id"] in model.successors(s.node_id)]
+    # flujo: desde el punto actual; sin actuaciones decisivas, desde cualquiera de las cumplidas
+    punto = punto_actual(state.steps)
+    preds = [s for s in ([punto] if punto else visited) if node["id"] in model.successors(s.node_id)]
     if preds:
         flujo, flujo_ev = 1.0, f"El flujo BPMN conecta «{preds[-1].label}» (actuación {preds[-1].seq}) con esta actividad."
     elif node["_grupo"] == "etapa":
-        flujo, flujo_ev = 0.6, f"Pertenece a la etapa {model.stage_num(unlocked) or model.stage_num(model.reached(state.steps))}, sin arco directo desde lo ya cumplido."
+        flujo, flujo_ev = 0.6, f"Pertenece a la etapa {model.stage_num(model.stage_index.get(node.get('stage')))}, sin arco directo desde lo ya cumplido."
     else:
         flujo, flujo_ev = 0.4, "Actividad transversal: admisible en cualquier etapa, sin arco del flujo principal."
     # norma
@@ -420,10 +433,20 @@ def end_options(model: ProcessModel, state: CaseState, corpus: Corpus | None, ca
 def rank(model: ProcessModel, state: CaseState, *, corpus: Corpus | None, case_name: str, cut_stage: int | None,
          unlocked: int | None, evidence_texts: list[tuple[str, str]]) -> list[dict]:
     ranked = [score_option(n, model=model, state=state, corpus=corpus, case_name=case_name, cut_stage=cut_stage,
-                           unlocked=unlocked, evidence_texts=evidence_texts)
+                           evidence_texts=evidence_texts)
               for n in options_for(model, state.steps, unlocked)]
     ranked += end_options(model, state, corpus, case_name)
     ranked.sort(key=lambda o: (-o["puntaje"], o["grupo"] not in ("fin", "etapa"), o["actividad"]))
+    # Una opción por nombre: si el diagrama repite una actividad (JURAMENTO DE DESCONOCIMIENTO DE DOMICILIO en 1.1
+    # y en 1.2), queda la mejor puntuada.
+    seen: set[str] = set()
+    unique = []
+    for o in ranked:
+        name = norm_label(o["actividad"])
+        if name not in seen:
+            seen.add(name)
+            unique.append(o)
+    ranked = unique
     for i, o in enumerate(ranked, 1):
         o["posicion"] = i
     return ranked

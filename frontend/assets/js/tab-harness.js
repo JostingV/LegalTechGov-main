@@ -472,9 +472,10 @@ function hxOpenLocked(id) {
   const cutN = hStageNum(d.etapa_corte), unl = d.etapa_desbloqueada ? hStageNum(d.etapa_desbloqueada) : null;
   const sN = stage ? hStageNum(stage.numero || stage.label) : null;
   let why;
-  if (sN && cutN && hCmp(sN, cutN) <= 0) why = `Pertenece a ${hStage(stage.label)}, una etapa ya superada: el proceso no retrocede.`;
+  if (sN && cutN && hCmp(sN, cutN) < 0) why = `Pertenece a ${hStage(stage.label)}, una etapa ya superada: el proceso no retrocede.`;
   else if (sN && unl && hCmp(sN, unl) > 0) why = `Pertenece a ${hStage(stage.label)}, posterior a la etapa que corresponde ahora.`;
   else if (!stage) why = 'Es una actividad de apoyo: informativa, no se elige desde el diagrama.';
+  else if (same && same.nodeId !== id) why = 'El diagrama repite esta actividad: se elige desde una sola de sus copias.';
   else why = 'No es una actuación que se decida en este punto del flujo.';
   const extra = same && same.nodeId !== id
     ? `<p class="hx-text">La misma actividad está disponible ${same.grupo === 'transversal' ? 'como actividad de apoyo' : 'en la etapa que corresponde'}.</p>

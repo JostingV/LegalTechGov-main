@@ -5,7 +5,8 @@
   («por equivalencia»): así una CONCILIACIÓN TOTAL registrada en el catálogo cuenta como 1.4.
 * Corte (modo validación): la causa se detiene en la etapa X; las actuaciones posteriores
   quedan ocultas al harness y sirven solo para comparar.
-* Continuación (modo 2): se desbloquea la etapa siguiente a la más avanzada alcanzada.
+* Continuación (modo 2): se desbloquea la etapa siguiente a la más avanzada alcanzada (la primera, si aún no
+  hay ninguna); lo pendiente de la etapa alcanzada sigue disponible (ranking.options_for).
 * Eventos FIN: el flujo llega a ellos desde las actividades que concluyen el proceso; una actividad
   conecta con el FIN si ella, u otra con el mismo nombre en el diagrama, tiene un arco hacia el evento.
 """

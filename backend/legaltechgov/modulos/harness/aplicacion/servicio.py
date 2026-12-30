@@ -5,6 +5,7 @@ las posteriores. El juez elige la actividad siguiente; la providencia se redacta
 al corte y se compara con la real.
 
 Modo «continuacion» (Continuar): la causa se toma completa y se desbloquea la etapa siguiente.
+En los dos modos se ofrece también lo que sigue dentro de la etapa actual (dominio/ranking.py, ``options_for``).
 Las actuaciones que el juez va eligiendo se agregan como antecedentes hipotéticos, con su señal mínima
 (dominio/senales.py) o, si la generó y la aceptó, con la providencia redactada, hasta un evento FIN.
 Supuesto declarado: entre actuaciones especuladas transcurren 15 días hábiles sin impugnación.
@@ -266,7 +267,7 @@ def _scenario(deps: Deps, file: str, modo: str, corte: str | None, fecha: str | 
         hidden = steps[cut:]
         real_next = model.next_decisive(steps, cut)
         reference = date.fromisoformat(fecha) if fecha else date.fromisoformat((real_next or hidden[0]).fecha)
-        unlocked = (cut_stage + 1) if cut_stage is not None and cut_stage + 1 < len(model.stages) else None
+        unlocked = _unlocked(model, cut_stage)
     else:
         cut, cut_stage, hidden, real_next = len(steps), reached, [], None
         reference = date.fromisoformat(fecha) if fecha else deps.today()
@@ -281,7 +282,10 @@ def _scenario(deps: Deps, file: str, modo: str, corte: str | None, fecha: str | 
 
 
 def _unlocked(model: ProcessModel, reached: int | None) -> int | None:
-    return (reached + 1) if reached is not None and reached + 1 < len(model.stages) else None
+    """Etapa siguiente a la alcanzada; la primera si la causa aún no tiene actuaciones de etapa; None en la última."""
+    if reached is None:
+        return 0 if model.stages else None
+    return reached + 1 if reached + 1 < len(model.stages) else None
 
 
 def _parse_route(ruta) -> list[str]:
@@ -462,7 +466,7 @@ def case_overview(deps: Deps, file: str, *, ocr: bool = False) -> dict:
             cuts.append({"corte": model.stage_num(idx), "etapa": model.stage_name(idx), "antecedentes": cut,
                          "siguiente_real": {"seq": nxt.seq, "nombre": nxt.nombre, "actividad_bpmn": nxt.node_label,
                                             "etapa": model.stage_name(nxt.stage_idx)}})
-    unlocked = (reached + 1) if reached is not None and reached + 1 < len(model.stages) else None
+    unlocked = _unlocked(model, reached)
     return {"causa": _case_number(data, file), "flujo": model.codigo, "procedimiento": model.nombre,
             "etapas": [{"numero": model.stage_num(i), "nombre": model.stage_name(i)} for i in range(len(model.stages))],
             "etapa_alcanzada": model.stage_name(reached), "trayectoria": [s.public(model) for s in steps],
@@ -507,12 +511,9 @@ def _later(model: ProcessModel, sc: dict, corpus: Corpus, file: str, ranked: lis
     """Actividades de etapas posteriores a la desbloqueada: el juez puede elegirlas fuera del orden del flujo.
     No proceden («orden del flujo», con el artículo del procedimiento) y solo se redactan si confirma. No entran
     en el orden de opciones (ni en el chat, la ruta óptima o la evaluación): van aparte."""
-    if sc["unlocked"] is not None:
-        desde = sc["unlocked"] + 1
-    elif sc["cut_stage"] is None:
-        desde = 0
-    else:
+    if sc["unlocked"] is None:
         return []                                   # última etapa: lo pendiente ya está entre las opciones
+    desde = sc["unlocked"] + 1
     ya = {o["nodeId"] for o in ranked} | {s.node_id for s in sc["state"].steps if s.node_id}
     art = ORDEN_FLUJO_ARTICULO.get((model.codigo or "").split()[0] if model.codigo else "", "")
     previa = model.stage_name(sc["unlocked"]) if sc["unlocked"] is not None else None
@@ -522,8 +523,7 @@ def _later(model: ProcessModel, sc: dict, corpus: Corpus, file: str, ranked: lis
             if n["id"] in ya:
                 continue
             o = score_option({**n, "_grupo": "posterior"}, model=model, state=sc["state"], corpus=corpus, case_name=file,
-                             cut_stage=sc["cut_stage"], unlocked=sc["unlocked"],
-                             evidence_texts=_evidence_texts(sc["state"], sc["texts"]))
+                             cut_stage=sc["cut_stage"], evidence_texts=_evidence_texts(sc["state"], sc["texts"]))
             regla = {"id": "orden_flujo", "cumple": False, "articulo": art or f"Flujo {model.codigo}",
                      "descripcion": (f"Corresponde a {model.stage_name(i)}; según el flujo {model.codigo}, antes debe "
                                      f"cumplirse {previa}" if previa else
@@ -863,8 +863,13 @@ def _sheet(deps: Deps, p: dict, entry: dict, desde_cache: bool) -> dict:
     cogep = [{**n, "url": _cogep_url(n["pagina"]), "entregado": n["numero"] in entregados,
               "reformas_posteriores": norma.reformas_posteriores(n, sc["reference"])}
              for n in sorted(p["normas"] + [x for x in extra if x], key=lambda n: n["numero"])]
-    # Bloque en que está el proceso (el que se decide ahora) y el de la actividad elegida, si es otro.
-    actual = model.stage_name(sc["unlocked"]) if sc["unlocked"] is not None else model.stage_name(sc["cut_stage"])
+    # Bloque en que está el proceso (el que se decide ahora) y el de la actividad elegida, si es otro. Si la actividad
+    # sigue dentro de la etapa del corte, el proceso aún está en ella: no se da por cumplida.
+    if option.get("etapa") and option["etapa"] == model.stage_name(sc["cut_stage"]):
+        en = sc["cut_stage"]
+    else:
+        en = sc["unlocked"] if sc["unlocked"] is not None else sc["cut_stage"]
+    actual = model.stage_name(en)
     elegida = option.get("etapa") or actual
     flujo = (model.codigo or "").split()[0]
     return {
@@ -886,7 +891,7 @@ def _sheet(deps: Deps, p: dict, entry: dict, desde_cache: bool) -> dict:
         "camino": {
             "bloques": {"etapas": [{"numero": model.stage_num(i), "nombre": model.stage_name(i),
                                     "actual": model.stage_name(i) == actual, "elegida": model.stage_name(i) == elegida,
-                                    "cumplida": sc["cut_stage"] is not None and i <= sc["cut_stage"]}
+                                    "cumplida": en is not None and i < en}
                                    for i in range(len(model.stages))],
                         "flujo": model.codigo, "procedimiento": model.nombre,
                         "pdf": f"/api/harness/flujo-pdf?flujo={flujo}" if flujo else None},
