@@ -14,6 +14,8 @@
 name: legaltechgov-pilot
 
 x-app-env: &app-env
+  # Hora de Ecuador para «hoy» (plazos, fecha de decisión). Los registros se guardan en UTC con su marca.
+  TZ: America/Guayaquil
   APP_PUBLIC_URL: https://localhost:8443
   DB_HOST: postgres
   DB_NAME: legaltechgov
