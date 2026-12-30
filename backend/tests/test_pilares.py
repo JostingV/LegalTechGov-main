@@ -11,12 +11,12 @@ from unittest.mock import patch
 from sqlalchemy import create_engine, select, update
 from sqlalchemy.pool import StaticPool
 
-from pilot import db
-from pilot.blockchain import registro
-from pilot.blockchain.fabric import FabricNoDisponible
-from pilot.blockchain.huella import hoja, huella, nueva_sal
-from pilot.blockchain.merkle import inclusion_proof, merkle_root, verify_inclusion
-from pilot.zerotrust.politica import ADMIN, JUEZ, decidir, es_publica, regla_para
+from legaltechgov.compartido import db
+from legaltechgov.modulos.blockchain.adaptadores.fabric import FabricNoDisponible
+from legaltechgov.modulos.blockchain.aplicacion import registro
+from legaltechgov.modulos.blockchain.dominio.huella import hoja, huella, nueva_sal
+from legaltechgov.modulos.blockchain.dominio.merkle import inclusion_proof, merkle_root, verify_inclusion
+from legaltechgov.modulos.zerotrust.dominio.politica import ADMIN, JUEZ, decidir, es_publica, regla_para
 
 
 class FabricSimulada:
@@ -105,7 +105,8 @@ class ZeroTrustTest(unittest.TestCase):
 class BitacoraTest(unittest.TestCase):
     def test_cambiar_una_entrada_rompe_la_cadena(self):
         from datetime import datetime, timezone
-        from pilot.zerotrust.bitacora import GENESIS, _hash
+
+        from legaltechgov.modulos.zerotrust.aplicacion.bitacora import GENESIS, _hash
         a = {"fecha": datetime.now(timezone.utc), "usuario": "juez.demo", "rol": JUEZ, "metodo": "GET", "ruta": "/api/x",
              "causa_ref": "", "decision": "PERMITIDO", "motivo": "", "codigo_http": 200, "hash_anterior": GENESIS}
         a["hash"] = _hash(a)
@@ -205,7 +206,7 @@ class RegistroTest(BaseEnMemoria):
 class WorkflowYOpenDataTest(BaseEnMemoria):
     def setUp(self):
         super().setUp()
-        from pilot.workflow import servicio as workflow
+        from legaltechgov.modulos.workflow.aplicacion import servicio as workflow
         self.workflow = workflow
         with self.transaction() as conn:
             for i in range(4):
@@ -226,7 +227,7 @@ class WorkflowYOpenDataTest(BaseEnMemoria):
         self.assertEqual(reg["contenido"]["decision"], "CONFIRMED")
 
     def test_corregir_o_rechazar_exige_justificacion_y_no_se_revisa_dos_veces(self):
-        from pilot.errors import PilotError
+        from legaltechgov.compartido.errores import PilotError
         with self.transaction() as conn:
             with self.assertRaises(PilotError):
                 self.workflow.revisar(conn, evaluation_id="e-1", usuario="juez.demo", decision="REJECTED", comentario=" ")
@@ -235,7 +236,7 @@ class WorkflowYOpenDataTest(BaseEnMemoria):
                 self.workflow.revisar(conn, evaluation_id="e-1", usuario="juez.demo", decision="CONFIRMED", comentario="")
 
     def test_open_data_solo_publica_grupos_grandes_y_revisados(self):
-        from pilot.opendata import servicio as opendata
+        from legaltechgov.modulos.opendata import aplicacion as opendata
         with self.transaction() as conn:
             for i in range(3):
                 self.workflow.revisar(conn, evaluation_id=f"e-{i}", usuario="juez.demo", decision="CONFIRMED", comentario="")
@@ -249,7 +250,7 @@ class WorkflowYOpenDataTest(BaseEnMemoria):
         self.assertNotIn("juez.demo", texto)
 
     def test_publicar_y_verificar_dataset(self):
-        from pilot.opendata import servicio as opendata
+        from legaltechgov.modulos.opendata import aplicacion as opendata
         with self.transaction() as conn:
             for i in range(3):
                 self.workflow.revisar(conn, evaluation_id=f"e-{i}", usuario="juez.demo", decision="CONFIRMED", comentario="")

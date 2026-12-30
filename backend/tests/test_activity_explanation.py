@@ -8,7 +8,8 @@ Ejecutar dentro de la imagen, donde están instaladas las dependencias:
 import unittest
 from datetime import datetime, timedelta
 
-from pilot.xai.activity_explanation import clean_article_text, explain_steps, legal_basis
+from legaltechgov.modulos.xai.dominio.explicacion_actuacion import clean_article_text, explain_steps, legal_basis
+
 
 KB = {
     "sujetos": [{"id": "sj_juez", "nombre": "Juzgador/a", "rol": "Dirige el proceso y dicta resoluciones"},

@@ -1,6 +1,7 @@
 import unittest
 
-from integration import build_xai_envelope, canonical_json, sha256_hex
+from legaltechgov.compartido.huellas import canonical_json, sha256_hex
+from legaltechgov.modulos.xai.dominio.sobre import build_xai_envelope
 
 
 class CanonicalTests(unittest.TestCase):

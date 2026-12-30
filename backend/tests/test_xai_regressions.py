@@ -7,15 +7,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from integration import sha256_hex
-from pilot.workflow.mapping import match_activity
-from pilot.xai.explain import norm_for_rule, summarize
-from pilot.xai.extraction import extract_document, link_activity, date_consistency, verify_facts
-from pilot.xai.integrity import evaluation_content_hash, check_document_sources
-from pilot.xai.legal_index import build_index, get_index
-from pilot.xai.document_analysis import analyze_upload
 import test_xai as fixtures
-from test_xai import Fixture, ACTS, DOC_TXT, COGEP_TXT
+from test_xai import ACTS, COGEP_TXT, DOC_TXT, Fixture
+
+from legaltechgov.compartido.huellas import sha256_hex
+from legaltechgov.modulos.cogep.dominio.actos import match_activity
+from legaltechgov.modulos.xai.aplicacion.analisis_documental import analyze_upload
+from legaltechgov.modulos.xai.aplicacion.explicacion import norm_for_rule, summarize
+from legaltechgov.modulos.xai.aplicacion.extraccion import (
+    date_consistency, extract_document, link_activity, verify_facts
+)
+from legaltechgov.modulos.xai.aplicacion.indice_legal import build_index, get_index
+from legaltechgov.modulos.xai.dominio.integridad import check_document_sources, evaluation_content_hash
 
 
 class ReferenceRegressionTests(Fixture):
@@ -117,13 +120,13 @@ class ExtractionRegressionTests(Fixture):
         self.assertEqual(date_consistency(doc, linked)["status"], "NOT_VERIFIABLE")
 
     def test_oversized_document_has_a_stable_identity_and_finding(self):
-        with patch("pilot.xai.extraction.MAX_FILE_BYTES", 1):
+        with patch("legaltechgov.modulos.xai.aplicacion.extraccion.MAX_FILE_BYTES", 1):
             doc = extract_document(self.doc_path, acts=ACTS, index=self.index, case_number="01333202200577")
         self.assertEqual(doc["status"], "SKIPPED_TOO_LARGE")
         self.assertTrue(doc["document_id"] and doc["sha256"] and doc["findings"])
 
     def test_truncation_is_explicit(self):
-        with patch("pilot.xai.extraction.MAX_PAGES", 1):
+        with patch("legaltechgov.modulos.xai.aplicacion.extraccion.MAX_PAGES", 1):
             doc = self.extract(DOC_TXT + "\f" + "segunda página")
         self.assertEqual(doc["status"], "PARTIAL")
 
@@ -144,8 +147,9 @@ class ExtractionRegressionTests(Fixture):
         self.assertEqual(found["fact"]["page"], 1)
 
     def test_scanned_upload_reports_not_evaluable(self):
-        from pypdf import PdfWriter
         import io
+
+        from pypdf import PdfWriter
         writer = PdfWriter()
         writer.add_blank_page(width=200, height=200)
         stream = io.BytesIO()
@@ -286,12 +290,12 @@ class IntegrityRegressionTests(unittest.TestCase):
 class RuleEngineRegressionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # El módulo de composición requiere configuración; los tests no abren conexiones.
+        # La configuración del piloto se lee del entorno; los tests no abren conexiones.
         defaults = {"DATABASE_URL": "sqlite://", "OIDC_ISSUER": "http://test/realm", "OIDC_INTERNAL_BASE": "http://test/realm",
                     "OIDC_CLIENT_SECRET": "test" * 10, "CASE_PSEUDONYM_KEY": "test" * 10}
         with patch.dict(os.environ, {k: v for k, v in defaults.items() if k not in os.environ}):
-            import main
-            cls.main = main
+            from legaltechgov.modulos.cogep.aplicacion import calendario, plazos
+            cls.plazos, cls.calendario = plazos, calendario
 
     def setUp(self):
         self.kb = {"actos": [{"id": "start", "keywords": ["INICIO"]}, {"id": "end", "keywords": ["CONTESTACION"]}],
@@ -303,8 +307,10 @@ class RuleEngineRegressionTests(unittest.TestCase):
             {"FechaProvidencia": "2022-02-09 10:00:00", "NombreProvidencia": "CONTESTACION", "Secuencia": 2}]}
 
     def result(self):
-        with patch.object(self.main, "load_kb", return_value=self.kb), patch.object(self.main, "load_adapt_cfg", return_value={}), patch.object(self.main, "_feriados_set", return_value=set()):
-            return self.main.razonar_expediente(self.case)["resultados"][0]
+        with patch.object(self.plazos, "load_kb", return_value=self.kb), \
+                patch.object(self.plazos, "load_adapt_cfg", return_value={}), \
+                patch.object(self.calendario, "feriados_set", return_value=set()):
+            return self.plazos.razonar_expediente(self.case)["resultados"][0]
 
     def test_negated_event_is_not_used_by_actual_engine(self):
         self.case["actividades"][1]["NombreProvidencia"] = "POR FALTA DE CONTESTACION"

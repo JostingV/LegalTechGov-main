@@ -23,12 +23,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from pilot.workflow.mapping import match_activity
-from pilot.xai.harness import confianza, norma, redaccion, verificacion
-from pilot.xai.harness import service as H
-from pilot.xai.harness.sanear import sanear
-from pilot.xai.harness.seudonimos import Seudonimos, cedula_valida
-from pilot.xai.legal_index import Article, LegalIndex
+from legaltechgov.modulos.cogep.dominio.actos import match_activity
+from legaltechgov.modulos.harness.adaptadores import redactores
+from legaltechgov.modulos.harness.adaptadores.anthropic import BETA_RESPALDO, ClienteAnthropic
+from legaltechgov.modulos.harness.adaptadores.simulado import ClienteSimulado
+from legaltechgov.modulos.harness.aplicacion import redaccion, servicio as H
+from legaltechgov.modulos.harness.dominio import confianza, norma, verificacion
+from legaltechgov.modulos.harness.dominio.sanear import sanear
+from legaltechgov.modulos.harness.dominio.seudonimos import Seudonimos, cedula_valida, marcadores
+from legaltechgov.modulos.harness.puertos import RedaccionError, Respuesta
+from legaltechgov.modulos.xai.aplicacion.indice_legal import Article, LegalIndex
 
 
 def bdays(a: datetime, b: datetime) -> int:
@@ -92,7 +96,7 @@ class Base(unittest.TestCase):
             "CANARIO-DOC-MISMO-DIA " + "texto " * 30, encoding="utf-8")
         data = {"juicio": "01333202200577", "cabecera": {"Estado": "ESTADO-CANARIO"}, "pasos": CASE}
         (root / F).write_text(json.dumps(data), encoding="utf-8")
-        self.sim = redaccion.ClienteSimulado()
+        self.sim = ClienteSimulado()
         self.deps = H.Deps(cases_dir=root, kb={"actos": []}, workflow_for=lambda code: WORKFLOW,
                            load_case=lambda f: json.loads((root / f).read_text(encoding="utf-8")),
                            list_cases=lambda: [F], business_days=bdays, match_activity=match_activity,
@@ -104,14 +108,13 @@ class Base(unittest.TestCase):
 
 class LlamadasTest(Base):
     def test_cero_llamadas_al_elegir_verificar_y_continuar(self):
-        with mock.patch.object(redaccion, "ClienteAnthropic", side_effect=AssertionError("no debe crearse")), \
-                mock.patch.object(redaccion, "cliente_por_defecto", side_effect=AssertionError("no debe pedirse")):
+        self.deps.elegir_redactor = mock.Mock(side_effect=AssertionError("no debe pedirse un redactor"))
+        with mock.patch.object(redactores, "ClienteAnthropic", side_effect=AssertionError("no debe crearse")):
             H.case_overview(self.deps, F)
             H.options(self.deps, F, "validacion", "seq:1")
             H.options(self.deps, F, "validacion", "seq:2")
             H.options(self.deps, F, "continuacion")
             H.options(self.deps, F, "continuacion", ruta="inic")
-            H.optimal_route(self.deps, F) if False else None        # sin evento FIN en este flujo
             H.evaluate(self.deps, [F])
             H.warm(self.deps)
             H.real_document(self.deps, F, 1)
@@ -135,7 +138,7 @@ class LlamadasTest(Base):
     def test_un_borrador_simulado_no_se_sirve_en_modo_api(self):
         sim = H.generate(self.deps, F, "validacion", "acta", "seq:1")
         real = mock.Mock(modo="api")
-        real.generar.return_value = redaccion.Respuesta(
+        real.generar.return_value = Respuesta(
             datos={"documento": "ACTA RESUMEN real", "articulos_citados": [], "datos_faltantes": []},
             modelo="claude-sonnet-5-6", stop_reason="end_turn", uso={"input_tokens": 10, "output_tokens": 5})
         self.deps.redactor, self.deps.ia = real, redaccion.configuracion({"HARNESS_IA_MODO": "api", "ANTHROPIC_API_KEY": "x"})
@@ -146,7 +149,7 @@ class LlamadasTest(Base):
         self.assertEqual(real.generar.call_count, 1)
 
     def test_doble_clic_simultaneo_una_sola_llamada(self):
-        class Lento(redaccion.ClienteSimulado):
+        class Lento(ClienteSimulado):
             def generar(self, **kw):
                 time.sleep(0.4)
                 return super().generar(**kw)
@@ -274,7 +277,7 @@ class SeudonimosTest(Base):
         self.assertIn("ACLARE", c)
         self.assertNotIn("Escobar", c)
         self.assertEqual(s.restaurar(f"{p2} y {p1}"), "Miriam Janeth Vaca Mejía y Segundo Leonidad Calle Rodríguez")
-        self.assertEqual(s.desconocidos("PERSONA_99 y " + p1), ["PERSONA_99"])
+        self.assertEqual(marcadores(s.restaurar("PERSONA_99 y " + p1)), ["PERSONA_99"])   # sin dato que restaurar
 
     def test_sin_disparador_y_falsos_positivos(self):
         s = Seudonimos()
@@ -337,7 +340,7 @@ class ClienteAnthropicTest(unittest.TestCase):
             def __init__(self, **kw):
                 self.beta = SimpleNamespace(messages=SimpleNamespace(stream=lambda **k: Stream(k)))
         with mock.patch("anthropic.Anthropic", Falso):
-            cliente = redaccion.ClienteAnthropic("clave-de-prueba")
+            cliente = ClienteAnthropic("clave-de-prueba")
         return cliente, llamadas
 
     def _generar(self, cliente):
@@ -354,22 +357,22 @@ class ClienteAnthropicTest(unittest.TestCase):
         self.assertEqual(kw["output_config"]["effort"], "medium")
         self.assertEqual(kw["output_config"]["format"]["type"], "json_schema")
         self.assertEqual(kw["fallbacks"], "default")
-        self.assertIn(redaccion.BETA_RESPALDO, kw["betas"])
+        self.assertIn(BETA_RESPALDO, kw["betas"])
         self.assertEqual(kw["system"][0]["cache_control"], {"type": "ephemeral"})
         self.assertEqual(r.datos["documento"], "VISTOS: …")             # lee el bloque de texto, no el de razonamiento
         self.assertEqual(r.uso["input_tokens"], 1200)
 
     def test_rechazo_y_limite(self):
         cliente, _ = self._cliente(stop="refusal")
-        with self.assertRaises(redaccion.RedaccionError) as err:
+        with self.assertRaises(RedaccionError) as err:
             self._generar(cliente)
         self.assertEqual(err.exception.codigo, "rechazo")
         cliente, _ = self._cliente(stop="max_tokens")
-        with self.assertRaises(redaccion.RedaccionError) as err:
+        with self.assertRaises(RedaccionError) as err:
             self._generar(cliente)
         self.assertEqual(err.exception.codigo, "incompleta")
         cliente, _ = self._cliente(stop="schema_enforcement_failed")
-        with self.assertRaises(redaccion.RedaccionError) as err:
+        with self.assertRaises(RedaccionError) as err:
             self._generar(cliente)
         self.assertEqual(err.exception.codigo, "esquema")
 
@@ -382,7 +385,7 @@ class ClienteAnthropicTest(unittest.TestCase):
 
 class SinClaveTest(Base):
     def test_modo_api_sin_clave_explica_y_no_expone(self):
-        self.deps.redactor = None
+        self.deps.redactor, self.deps.elegir_redactor = None, redactores.cliente_por_defecto
         self.deps.ia = redaccion.configuracion({"HARNESS_IA_MODO": "api"})
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}):
             estado = H.status(self.deps)["ia"]
@@ -390,10 +393,18 @@ class SinClaveTest(Base):
             self.assertIn("ANTHROPIC_API_KEY", estado["falta"])
             with self.assertRaises(H.HarnessError) as err:
                 H.generate(self.deps, F, "validacion", "acta", "seq:1")
-            self.assertEqual(err.exception.estado, 503)
+            self.assertEqual((err.exception.estado, err.exception.detalle["codigo"]), (503, "sin_clave"))
         cfg = redaccion.configuracion({"HARNESS_IA_MODO": "api", "ANTHROPIC_API_KEY": "sk-ant-secreta-123"})
         self.assertNotIn("sk-ant", json.dumps(redaccion.estado_publico(cfg)))
         self.assertTrue(redaccion.estado_publico(cfg)["listo"])
+
+    def test_el_redactor_llega_por_el_puerto(self):
+        # Sin redactor fijo ni selector, la aplicación no elige uno por su cuenta: lo decide la composición.
+        self.deps.redactor = None
+        with self.assertRaises(H.HarnessError) as err:
+            H.generate(self.deps, F, "validacion", "acta", "seq:1")
+        self.assertEqual((err.exception.estado, err.exception.detalle["codigo"]), (503, "sin_redactor"))
+        self.assertIs(redactores.cliente_por_defecto(redaccion.configuracion({})), redactores.SIMULADO)
 
     def test_configuracion_por_defecto(self):
         cfg = redaccion.configuracion({})

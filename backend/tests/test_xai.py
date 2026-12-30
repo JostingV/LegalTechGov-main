@@ -9,9 +9,12 @@ import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from pilot.xai.explain import explain_rules, summarize
-from pilot.xai.extraction import case_documents, date_consistency, extract_document, link_activity, verify_facts
-from pilot.xai.legal_index import build_index
+from legaltechgov.modulos.xai.aplicacion.explicacion import explain_rules, summarize
+from legaltechgov.modulos.xai.aplicacion.extraccion import (
+    case_documents, date_consistency, extract_document, link_activity, verify_facts
+)
+from legaltechgov.modulos.xai.aplicacion.indice_legal import build_index
+
 
 COGEP_TXT = (
     "CÓDIGO ORGÁNICO GENERAL DE PROCESOS\n"

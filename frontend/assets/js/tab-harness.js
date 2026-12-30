@@ -70,7 +70,6 @@ function hAccepted(list) {
 // ── Interfaz con el diagrama (tab-workflow.js) ───────────────────────
 function hxActive() { return !!(HX.data && HX.modo !== 'real'); }
 function hxPick(id) { return hxActive() ? HX.opts[id] || HX.post[id] || null : null; }
-function hxIsAntecedent(id) { return HX.antNodes.has(id); }
 function hxIsHyp(id) { return hxActive() && !!HX.hyp[id] && !HX.realNodes.has(id); }   // solo actuaciones aceptadas en la ruta
 function hxSeqVisible(seq) { return !hxActive() || HX.antSeqs.has(seq); }
 function hxSeqByNode() { return HX.seqByNode; }

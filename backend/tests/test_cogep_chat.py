@@ -6,7 +6,8 @@ import unittest
 from datetime import date, datetime
 from unittest.mock import patch
 
-from pilot import cogep_chat as C
+from legaltechgov.modulos.cogep.aplicacion import asistente as C
+
 
 KB = {
     "actos": [{"id": "act_citacion", "nombre": "Citación al demandado", "articulo": "Arts. 53-64"},
@@ -135,14 +136,15 @@ class IntegrityTest(unittest.TestCase):
 
 
 class MainWiringTest(unittest.TestCase):
-    """main.py debe construir el chat con dependencias existentes (evita un NameError en producción)."""
+    """La raíz de composición y la del Asistente COGEP se arman con dependencias existentes (evita un NameError en producción)."""
 
     def test_chat_builds_from_main(self):
         defaults = {"DATABASE_URL": "sqlite://", "OIDC_ISSUER": "http://test/realm", "OIDC_INTERNAL_BASE": "http://test/realm",
                     "OIDC_CLIENT_SECRET": "test" * 10, "CASE_PSEUDONYM_KEY": "test" * 10}
         with patch.dict(os.environ, {k: v for k, v in defaults.items() if k not in os.environ}):
-            import main
-        self.assertEqual(main.cogep_chat_answer("no-existe.json", "hola")["intent"], "error")
+            import main  # noqa: F401
+            from legaltechgov.modulos.cogep.composicion import cogep_chat_answer
+        self.assertEqual(cogep_chat_answer("no-existe.json", "hola")["intent"], "error")
 
 
 if __name__ == "__main__":

@@ -1,13 +1,12 @@
 """Regresión del enrutamiento del Asistente COGEP: cada pregunta etiquetada debe llegar a su skill.
 
-Pasa por ``cogep_chat.answer`` completo (saludos, preguntas compuestas, búsqueda abierta), con la causa
+Pasa por ``asistente.answer`` completo (saludos, preguntas compuestas, búsqueda abierta), con la causa
 sintética de test_cogep_chat: no necesita expedientes reales, base de datos ni Harness.
 """
 
 import unittest
 
-from pilot import cogep_chat as C
-
+from legaltechgov.modulos.cogep.aplicacion import asistente as C
 from tests.chat_routing_cases import AJUSTE, PARAFRASIS, skill_of
 from tests.test_cogep_chat import DEPS
 

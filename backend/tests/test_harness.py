@@ -12,18 +12,20 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from pilot.zerotrust.politica import ADMIN, JUEZ, regla_para
-from pilot.workflow.mapping import match_activity
-from pilot.xai.harness import service as H
-from pilot.xai.harness.catalog import family_of
-from pilot.xai.harness.compare import compare, rouge_l, tokens
-from pilot.xai.harness.dates import date_in_filename, find_dates, words_to_int
-from pilot.xai.harness.documents import (_initial_claim, acta_citacion, acta_citacion_fallida, acta_resumen, contestacion,
-                                         demanda, document_kind, expel_entries, header, link_paso)
-from pilot.xai.harness import redaccion
-from pilot.xai.harness.etiquetas import juicio_fmt
-from pilot.xai.harness.flow import ProcessModel
-from pilot.xai.harness.ranking import CaseState, Corpus, evaluate_check, rank
+from legaltechgov.modulos.cogep.dominio.actos import match_activity
+from legaltechgov.modulos.harness.adaptadores.simulado import ClienteSimulado
+from legaltechgov.modulos.harness.aplicacion import redaccion, servicio as H
+from legaltechgov.modulos.harness.dominio.catalogo import family_of
+from legaltechgov.modulos.harness.dominio.comparacion import compare, rouge_l, tokens
+from legaltechgov.modulos.harness.dominio.documentos import (
+    acta_citacion, acta_citacion_fallida, acta_resumen, contestacion, demanda, document_kind, expel_entries, header,
+    initial_claim, link_paso
+)
+from legaltechgov.modulos.harness.dominio.etiquetas import juicio_fmt
+from legaltechgov.modulos.harness.dominio.fechas import date_in_filename, find_dates, words_to_int
+from legaltechgov.modulos.harness.dominio.flujo import ProcessModel
+from legaltechgov.modulos.harness.dominio.ranking import CaseState, Corpus, evaluate_check, rank
+from legaltechgov.modulos.zerotrust.dominio.politica import ADMIN, JUEZ, regla_para
 
 
 def bdays(a: datetime, b: datetime) -> int:
@@ -157,14 +159,14 @@ class DocumentsTest(unittest.TestCase):
                  "1) Es el caso señor Juez que arrendé mi casa y el inquilino no paga los cánones desde enero.\n"
                  "V.- PRETENSIÓN.- Demando la terminación del contrato y la desocupación del inmueble.\n")
         self.assertEqual(document_kind("CHEQUES.pdf", claim, scanned=True)[0], "escrito_parte")
-        info = _initial_claim("CHEQUES.pdf", claim)
+        info = initial_claim("CHEQUES.pdf", claim)
         self.assertTrue(info["hechos"].startswith("Es el caso"))          # sin la fórmula introductoria
         self.assertTrue(info["pretension"].startswith("Demando la terminación"))
         self.assertEqual((info["fecha_recepcion"], info["complemento"]), ("2023-07-14", False))
         answer = ("JUICIO N. 07333-2022-00086 PEDRO LOPEZ, dentro del juicio de inquilinato propuesto en mí contra, comparezco "
                   "y digo: 5.- LA NARRACIÓN DE LOS HECHOS Y PRONUNCIAMIENTO EXPRESO A LAS PRETENSIONES.- La demanda no se "
                   "apega a la realidad. Interpongo la excepción previa del artículo 153 numeral 4 del COGEP.")
-        self.assertIsNone(_initial_claim("ESCRITO.pdf", answer))          # una contestación no es la demanda
+        self.assertIsNone(initial_claim("ESCRITO.pdf", answer))          # una contestación no es la demanda
         ans = contestacion(answer)
         self.assertTrue(ans["defensa"].startswith("La demanda no se apega"))
         self.assertEqual(ans["art153_numerales"], [4])
@@ -295,7 +297,7 @@ class ServiceTest(unittest.TestCase):
         data = {"juicio": "01333202200577", "pasos": CASE}
         (root / "01333202200577.json").write_text(json.dumps(data), encoding="utf-8")
         kb = {"actos": [{"id": "act_ejecutoria", "nombre": "Ejecutoría", "keywords": ["EJECUTORIA"]}]}
-        self.sim = redaccion.ClienteSimulado()
+        self.sim = ClienteSimulado()
         self.deps = H.Deps(cases_dir=root, kb=kb, workflow_for=lambda code: workflow,
                            load_case=lambda f: json.loads((root / f).read_text(encoding="utf-8")),
                            list_cases=lambda: ["01333202200577.json"], business_days=bdays,
@@ -375,9 +377,9 @@ class RouteToEndTest(unittest.TestCase):
 
     def test_route_does_not_draft(self):
         # La ruta especulada (y la del Asistente COGEP) usa señales mínimas: ni redacción ni llamadas al modelo.
-        with mock.patch.object(redaccion, "cliente_por_defecto", side_effect=AssertionError("la ruta no debe redactar")):
-            opts = H.options(self.deps, self.F, "continuacion", ruta="inic,mand,res")
-            plan = H.optimal_route(self.deps, self.F)
+        self.deps.elegir_redactor = mock.Mock(side_effect=AssertionError("la ruta no debe redactar"))
+        opts = H.options(self.deps, self.F, "continuacion", ruta="inic,mand,res")
+        plan = H.optimal_route(self.deps, self.F)
         self.assertTrue(opts["fin_disponible"])
         self.assertTrue(all(r["senal"] and "texto" not in r for r in opts["ruta"]))
         self.assertIn("recomendada", plan["rutas"])
@@ -413,12 +415,6 @@ class CorpusPathsTest(unittest.TestCase):
         fam_res = other[2].family["id"]
         self.assertEqual(corpus.ending_support(fam_res, "mia")["causas"], 1)     # misma causa con o sin «.json»
         self.assertEqual(corpus.ending_support(fam_res, "otra")["causas"], 0)
-        start = model.find_stage("1.5")
-        full = corpus.trajectory_similarity(start, [other[1].family["id"], fam_res, "fin"], "mia.json")
-        self.assertEqual((full["similitud"], full["causas_comparadas"]), (1.0, 1))
-        partial = corpus.trajectory_similarity(start, [other[1].family["id"]], "mia.json")
-        self.assertEqual(partial["similitud"], 1.0)                              # ruta parcial: cómo empezó
-        self.assertIsNone(corpus.trajectory_similarity(start, ["fin"], "otra.json"))
         sup = corpus.support(2, "RESOLUCION DE AUDIENCIA DE EJECUCION", fam_res, "mia.json", previous=other[1].family["id"])
         self.assertEqual((sup["causas_tras"], sup["siguieron_igual"]), (1, 1))
 

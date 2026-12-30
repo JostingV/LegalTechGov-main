@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 from pypdf import PdfWriter
 
-from pilot.xai.extraction import extract_document, verify_facts
-from pilot.xai.ocr import MAX_PAGES, evidence_pages
+from legaltechgov.modulos.xai.adaptadores.ocr import MAX_PAGES, evidence_pages
+from legaltechgov.modulos.xai.aplicacion.extraccion import extract_document, verify_facts
 
 
 class OCRTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class OCRTests(unittest.TestCase):
     def test_ocr_fact_never_claims_literal_verification(self):
         self.pdf(1)
         recognized = "El documento menciona el Art. 142 del COGEP y contiene información adicional suficiente."
-        with patch("pilot.xai.ocr._ocr_page", return_value=(recognized, None)):
+        with patch("legaltechgov.modulos.xai.adaptadores.ocr._ocr_page", return_value=(recognized, None)):
             doc = extract_document(self.path, acts=[], index=None, case_number="")
         self.assertEqual(doc["status"], "OCR_REVIEW")
         self.assertEqual(doc["ocr_pages"], [1])
@@ -40,7 +40,7 @@ class OCRTests(unittest.TestCase):
 
     def test_missing_ocr_and_page_limit_are_both_visible(self):
         self.pdf(MAX_PAGES + 1)
-        with patch("pilot.xai.ocr._ocr_page", return_value=("", "OCR_UNAVAILABLE")):
+        with patch("legaltechgov.modulos.xai.adaptadores.ocr._ocr_page", return_value=("", "OCR_UNAVAILABLE")):
             doc = extract_document(self.path, acts=[], index=None, case_number="")
         self.assertEqual(doc["status"], "NO_TEXT_LAYER")
         self.assertEqual(doc["total_pages"], MAX_PAGES + 1)
@@ -50,7 +50,7 @@ class OCRTests(unittest.TestCase):
 
     def test_pages_after_sixty_are_processed_with_original_number(self):
         self.pdf(130)
-        with patch("pilot.xai.ocr._ocr_page", side_effect=lambda _p, n, _t: (f"Página {n}: " + "texto " * 10, None)):
+        with patch("legaltechgov.modulos.xai.adaptadores.ocr._ocr_page", side_effect=lambda _p, n, _t: (f"Página {n}: " + "texto " * 10, None)):
             pages, _, meta = evidence_pages(self.path)
         self.assertEqual(len(pages), 130)
         self.assertIn("Página 130", pages[129])

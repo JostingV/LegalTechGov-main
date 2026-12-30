@@ -3,8 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pilot.workflow.agents import DocumentEvidenceAgent, EvaluationContext
-from pilot.workflow.ports import PORTS
+from legaltechgov.modulos.workflow.aplicacion.agentes import DocumentEvidenceAgent, EvaluationContext
+from legaltechgov.modulos.workflow.puertos import PORTS
 
 
 class DuplicateDocumentTests(unittest.TestCase):

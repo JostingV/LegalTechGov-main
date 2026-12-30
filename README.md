@@ -34,14 +34,18 @@ Además de validar arquitectura, el sistema:
 
 | Capa       | Tecnología                                                        |
 |------------|---------------------------------------------------------------------|
-| Backend    | Python 3.12 · FastAPI 0.111 · Uvicorn (hot-reload)                |
+| Backend    | Python 3.12 · FastAPI 0.165 · Uvicorn (HTTPS, sin recarga en caliente) · arquitectura hexagonal por módulo |
+| IA         | API de Anthropic (SDK oficial `anthropic`) para la redacción del Harness XAI; modo simulado por omisión |
 | Frontend   | HTML5 + CSS + JavaScript vanilla, visualizaciones D3.js (multi-página, sin build step). Tema claro/oscuro por `data-theme`, sin dependencias |
-| Datos      | Archivos JSON / JSON-LD y OWL (RDF/XML) versionados en disco. |
-| Contenedor | Docker / Docker Compose (`maltg-v2-validator-local`, red `maltg-net`) |
+| Datos      | Archivos JSON / JSON-LD y OWL (RDF/XML) en disco; PostgreSQL para causas, asignaciones, evaluaciones y bitácora de accesos |
+| Identidad  | Keycloak (OIDC, dos roles) |
+| Blockchain | Hyperledger Fabric (gateway Java) |
+| Contenedor | Docker / Docker Compose |
 
-No hay base de datos: todo el estado (ontología, gemelos digitales, expedientes,
-bitácora, evidencia, configuración adaptativa) se persiste como archivos JSON/OWL
-bajo `storage/data/`, montados como volumen dentro del contenedor.
+El conocimiento (ontologías, base COGEP, feriados, gemelos digitales, gold standard,
+configuración adaptativa) y la bitácora del proyecto se guardan como archivos JSON/OWL
+bajo `storage/data/`, montados como volumen dentro del contenedor. PostgreSQL guarda
+lo transaccional del piloto (ver [docs/ARQUITECTURA_PILOTO.md](docs/ARQUITECTURA_PILOTO.md)).
 
 ## Estructura del proyecto
 
@@ -50,20 +54,31 @@ LegalTechGov-main/
 ├── docker-compose.yml          # Piloto completo: app, Keycloak, PostgreSQL y Fabric (https://localhost:8443)
 ├── .env.example                # Variables de entorno (copiar a .env)
 ├── backend/
-│   ├── main.py                 # API FastAPI de los módulos 01–12 (ontologías, BPMN, COGEP, Harness XAI)
-│   ├── integration.py          # JSON canónico, SHA-256 y sobre XAI
-│   ├── pilot/                  # Piloto del Plan TIC (ver docs/ARQUITECTURA_PILOTO.md)
-│   │   ├── zerotrust/          #   identidad (Keycloak), política, puerta y bitácora
-│   │   ├── blockchain/         #   huella, Merkle, registro de lotes y cliente Fabric
-│   │   ├── workflow/           #   6 agentes deterministas y servicio de evaluación
-│   │   ├── opendata/           #   agregados anónimos y catálogo DCAT
-│   │   ├── xai/                #   extracción documental, OCR, índice legal y Harness XAI (redacción vía API)
-│   │   ├── causas.py           #   índice de causas y asignaciones
-│   │   ├── cogep_chat.py       #   asistente COGEP determinista
-│   │   ├── db.py               #   las 7 tablas de PostgreSQL
-│   │   └── api.py              #   rutas /auth, /api/v1 y /api/public/opendata
+│   ├── main.py                 # Raíz de composición: arma la app, conecta puertos y adaptadores (~90 líneas)
+│   ├── legaltechgov/           # Código de la aplicación (ver docs/ARQUITECTURA_PILOTO.md, «Estructura del código»)
+│   │   ├── compartido/         #   núcleo común: configuración, rutas de datos, PostgreSQL, errores, huellas, HTTP
+│   │   └── modulos/            #   un paquete por módulo, cada uno con sus capas:
+│   │       │                   #     dominio/ (reglas puras) · aplicacion/ (casos de uso) · puertos.py
+│   │       │                   #     adaptadores/ (http, archivos, postgres, keycloak, fabric, anthropic…)
+│   │       ├── harness/        #   06 · Harness XAI: opciones, ruta al FIN y redacción por la API de Anthropic
+│   │       ├── workflow/       #   06 · seis agentes deterministas y revisión del juez
+│   │       ├── cogep/          #   07 · base COGEP, razonador de plazos, calendario y Asistente COGEP
+│   │       ├── causas/         #   causas del SATJE, seudónimos y asignaciones
+│   │       ├── flujos/         #   flujos BPMN de los procedimientos
+│   │       ├── xai/            #   extracción documental, OCR, índice del COGEP y explicaciones
+│   │       ├── zerotrust/      #   identidad (Keycloak), política, puerta y bitácora de accesos
+│   │       ├── blockchain/     #   huella, Merkle, lotes y anclaje en Fabric
+│   │       ├── opendata/       #   agregados anónimos y catálogo DCAT
+│   │       ├── ontologia/      #   03 · ontología MALTG
+│   │       ├── gemelo_digital/ #   04–05 · gemelo digital, scraper y evidencia
+│   │       ├── maltg/          #   01, 02 y 05 · metodología y validación
+│   │       ├── bitacora/       #   08 · bitácora del proyecto
+│   │       ├── adaptativo/     #   09 · capa adaptativa MAPE-K
+│   │       ├── experto/        #   10 · validación experta
+│   │       └── sistema/        #   salud del servicio y estado de los pilares
+│   ├── herramientas/           # Scripts de consulta (auditoría del corpus, vista previa de la IA, OCR previo, enrutamiento del chat)
 │   ├── seed/                   # Asignación inicial de causas a los usuarios de prueba
-│   ├── tests/                  # Pruebas unitarias (python -m unittest discover -s tests)
+│   ├── tests/                  # Pruebas unitarias (python -m unittest discover -s tests), incluidas las de arquitectura
 │   ├── requirements.txt        # Dependencias directas (requirements.lock fija las versiones)
 │   └── Dockerfile
 ├── frontend/
@@ -92,8 +107,7 @@ LegalTechGov-main/
 │   └── fabric/                 # Red Fabric, chaincode y gateway Java
 ├── storage/
 │   ├── data/                   # Ontologías, base COGEP, feriados, gold standard, ley y causas
-│   │   ├── LegalCase/          #   causas y PDF (no se versionan: datos personales)
-│   │   └── encuadre/           #   encuadre de los agentes XAI
+│   │   └── LegalCase/          #   causas y PDF (no se versionan: datos personales)
 │   ├── workflow/               # Flujo BPMN del Proceso 141 (COGEP.json) y su PDF
 │   ├── digitalShadow/          # Módulos 04/05: protocolo, SDT y capturas del scraper
 │   └── architecture/           # Diagramas de arquitectura MALTG (PNG)
@@ -170,13 +184,14 @@ Configuración en `.env` (ver `.env.example`):
 
 Cada llamada registra modelo y tokens en la bitácora (`harness_ia` en
 `storage/data/bitacora.json`), sin texto de la causa. La vista previa de lo que se enviaría, sin enviarlo:
-`docker compose run --rm --no-deps -v ./backend/tests:/app/tests:ro --entrypoint python app -m tests.vista_previa_ia --todas`.
+`docker compose run --rm --no-deps -v ./backend/herramientas:/app/herramientas:ro --entrypoint python app -m herramientas.vista_previa_ia --todas`.
 Detalle, fórmula de la confianza y límites: [docs/XAI_IMPLEMENTACION.md, sección 9](docs/XAI_IMPLEMENTACION.md#9-harness-xai-redacción-de-la-providencia-vía-api).
 
 Documentación:
 
 - [Arquitectura del piloto](docs/ARQUITECTURA_PILOTO.md): diagrama, roles, los cuatro pilares, base de datos y guion de demostración.
 - [ADR-019](docs/adr/ADR-019-arquitectura-simple-del-piloto.md): decisión de arquitectura y lo que se retiró.
+- [ADR-020](docs/adr/ADR-020-estructura-hexagonal-por-modulo.md): estructura hexagonal por módulo y reglas de dependencia.
 - [IA explicable (XAI)](docs/XAI_IMPLEMENTACION.md): evaluación determinista y, en la sección 9, la redacción vía API del Harness.
 - [Documentos históricos](docs/historico/): la arquitectura anterior (ADR 015–018).
 

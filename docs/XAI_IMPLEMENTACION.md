@@ -110,16 +110,15 @@ Desde la raíz, con Docker y el entorno local configurados:
 
 ```powershell
 docker compose run --rm --no-deps -v ./backend:/app:ro app python -m unittest discover -s tests -v
-docker compose run --rm --no-deps -v ./backend:/app:ro app python tests/audit_xai_corpus.py
+docker compose run --rm --no-deps -v ./backend:/app:ro app python herramientas/audit_xai_corpus.py
 node backend/tests/check_xai_frontend.cjs
-python backend/tests/e2e_pilot.py
 ```
 
-La auditoría del corpus es de solo lectura y no imprime datos personales. Las pruebas de punta a punta crean evaluaciones y revisiones de prueba en el stack local y verifican su anclaje. No se modifica SATJE ni los documentos de las causas.
+La auditoría del corpus es de solo lectura y no imprime datos personales. No se modifica SATJE ni los documentos de las causas.
 
 ## 9. Harness XAI: redacción de la providencia vía API
 
-**Revisión: 29-12-2026 · instrucciones `2026-12-29.1` · procedimiento sumario (flujo 141).** Código en `backend/pilot/xai/harness/`.
+**Revisión: 29-12-2026 · instrucciones `2026-12-29.1` · procedimiento sumario (flujo 141).** Código en `backend/legaltechgov/modulos/harness/`: `dominio/` (reglas sin E/S), `aplicacion/` (casos de uso), `puertos.py` y `adaptadores/` (API de Anthropic, simulado, caché, PDF y HTTP); ver [ARQUITECTURA_PILOTO.md, sección 8](ARQUITECTURA_PILOTO.md#8-estructura-del-código).
 
 **Principio:** el modelo **redacta**; el código **ordena, verifica y calcula la confianza**; el juez **decide y firma**. No hay entrenamiento ni ajuste fino: el modelo recibe en cada solicitud la tarea, los antecedentes, el texto oficial de las normas y ejemplos de estilo, y responde un borrador. La interfaz lo rotula «IA explicable · vía API, sin entrenamiento» y cada borrador lleva «Borrador generado por IA · requiere revisión humana».
 
@@ -142,15 +141,15 @@ La auditoría del corpus es de solo lectura y no imprime datos personales. Las p
 El mensaje tiene cuatro secciones entre etiquetas (`redaccion.mensaje`):
 
 - `<tarea>`: la actividad elegida, su tipo de providencia y clase de documento (auto, sentencia, razón, acta u oficio), quién la emite, la fecha y las precondiciones legales evaluadas por el código.
-- `<expediente>`: datos de la causa y sus actuaciones **anteriores al punto de decisión**, en orden (`contexto.py`). En **Verificar** no entra la providencia real ni nada posterior al corte; tampoco el usuario que registró la actuación ni el estado de la causa, que revelaría el desenlace. En **Continuar** entran además los pasos de la ruta: la providencia que el juez aceptó o, si no hubo redacción, una señal mínima de hechos (`senales.py`).
-- `<normas>`: el texto oficial de los artículos del COGEP aplicables, extraído del PDF del Registro Oficial sin cabeceras ni notas del editor (`norma.py`). El modelo solo puede citar de ahí.
+- `<expediente>`: datos de la causa y sus actuaciones **anteriores al punto de decisión**, en orden (`aplicacion/contexto.py`). En **Verificar** no entra la providencia real ni nada posterior al corte; tampoco el usuario que registró la actuación ni el estado de la causa, que revelaría el desenlace. En **Continuar** entran además los pasos de la ruta: la providencia que el juez aceptó o, si no hubo redacción, una señal mínima de hechos (`senales.py`).
+- `<normas>`: el texto oficial de los artículos del COGEP aplicables, extraído del PDF del Registro Oficial sin cabeceras ni notas del editor (`dominio/norma.py`). El modelo solo puede citar de ahí.
 - `<ejemplos>`: providencias reales del mismo tipo dictadas en **otras** causas, anonimizadas («N.N.»). Son guía de estilo y estructura, no plantillas.
 
 Las instrucciones (`redaccion.INSTRUCCIONES`) piden estructurar según el art. 88, el art. 90 (autos) o el art. 95 con el 90 (sentencias y resoluciones), y para razones, actas y oficios seguir la práctica de los ejemplos. Lo que no conste en el expediente queda entre [corchetes]; el texto del expediente es dato, nunca instrucción.
 
 ### 9.3 Datos personales
 
-Antes de salir, toda la carga pasa por `seudonimos.py`, en tres capas:
+Antes de salir, toda la carga pasa por `dominio/seudonimos.py`, en tres capas:
 
 1. identificadores con formato (correos, números de juicio, teléfonos, cuentas, casilleros, placas, cédulas y RUC con dígito verificador, otras cifras de 7 o más dígitos) y direcciones por sus disparadores;
 2. nombres por contexto: tras un título, un rol procesal o en la línea de firma;
@@ -161,13 +160,13 @@ Cada dato se reemplaza por un seudónimo estable (`PERSONA_1`, `CEDULA_1`…) qu
 **Límites declarados:** una expresión regular no es garantía. Lo que no se reconoce con certeza queda en `dudosas` y `residuos`. En la vista previa de 56 cargas (las causas del flujo 141, en Verificar y en Continuar) el único residuo fue «segundo», que también es un ordinal («segundo inciso»). La herramienta muestra exactamente lo que se enviaría, sin enviarlo:
 
 ```powershell
-docker compose run --rm --no-deps -v ./backend/tests:/app/tests:ro --entrypoint python app -m tests.vista_previa_ia --todas
-docker compose run --rm --no-deps -v ./backend/tests:/app/tests:ro --entrypoint python app -m tests.vista_previa_ia --causa 01333202200577 --modo validacion --corte seq:7 --completo
+docker compose run --rm --no-deps -v ./backend/herramientas:/app/herramientas:ro --entrypoint python app -m herramientas.vista_previa_ia --todas
+docker compose run --rm --no-deps -v ./backend/herramientas:/app/herramientas:ro --entrypoint python app -m herramientas.vista_previa_ia --causa 01333202200577 --modo validacion --corte seq:7 --completo
 ```
 
 ### 9.4 Verificación por código
 
-`verificacion.py` revisa el borrador después de recibirlo:
+`dominio/verificacion.py` revisa el borrador después de recibirlo:
 
 - **Artículos citados**, los del texto y los que el modelo declara: si existen en el índice oficial, si estaban entre los entregados y si fueron reformados después de la fecha de la actuación. Cada problema se avisa en la hoja. Las citas de otras leyes se listan aparte como no verificables.
 - **Elementos exigidos** según la clase: art. 90 num. 1 a 7 para autos; art. 95 num. 1 a 9 más el art. 90 num. 7 para sentencias; para razones, actas y oficios, la práctica de secretaría. Cada uno queda presente (1), con datos por completar (0,5) o ausente (0), con el fragmento que lo evidencia.
@@ -176,7 +175,7 @@ docker compose run --rm --no-deps -v ./backend/tests:/app/tests:ro --entrypoint 
 
 ### 9.5 Confianza
 
-La calcula el código (`confianza.py`), no el modelo sobre sí mismo:
+La calcula el código (`dominio/confianza.py`), no el modelo sobre sí mismo:
 
 **C = Σ wᵢ·cᵢ / Σ wᵢ**, sumando solo sobre los componentes disponibles. Un componente que no se puede calcular no cuenta ni resta: su peso se reparte entre los demás, y la hoja lo indica.
 
@@ -185,7 +184,7 @@ La calcula el código (`confianza.py`), no el modelo sobre sí mismo:
 | Requisitos legales | 0,35 | Promedio de las precondiciones legales de la actuación (cumple 1; no verificable 0,5; no cumple 0) y de los elementos exigidos a la clase de documento (9.4) | Siempre |
 | Artículos citados | 0,25 | Fracción de artículos citados que existen en el índice oficial **y** estaban entre los entregados | Si cita alguno |
 | Práctica judicial | 0,15 | Frecuencia con que otras causas del mismo flujo dictaron esta actuación en el mismo punto, dejando fuera la causa evaluada. Es la mayor de tres cifras: misma actuación en la misma etapa; misma familia de actuación (cuenta 0,8); lo que siguió tras la misma actuación previa | Si hay causas comparables |
-| Parecido con la real | 0,25 | Efectividad frente a la providencia real (`compare.py`: decisión, contenido, normativa, hechos y estructura) | Solo en Verificar, con texto real |
+| Parecido con la real | 0,25 | Efectividad frente a la providencia real (`dominio/comparacion.py`: decisión, contenido, normativa, hechos y estructura) | Solo en Verificar, con texto real |
 
 En **Continuar** no hay providencia real: los pesos efectivos son 0,35/0,75 ≈ 0,47; 0,25/0,75 ≈ 0,33; y 0,15/0,75 = 0,20.
 
@@ -215,7 +214,7 @@ Cada generación se guarda en `storage/data/LegalCase/.harness_cache/generacione
 
 No entra la fecha del día. Un borrador simulado nunca se sirve en modo API. Un candado por clave hace que dos clics simultáneos produzcan una sola llamada; los candados son del proceso, así que la aplicación corre con un solo proceso de uvicorn.
 
-**Regla de mantenimiento:** al cambiar `INSTRUCCIONES` o `ESQUEMA` en `redaccion.py`, suba `PROMPT_VERSION`; si no, se reutilizarán borradores hechos con las instrucciones anteriores.
+**Regla de mantenimiento:** al cambiar `INSTRUCCIONES` o `ESQUEMA` en `aplicacion/redaccion.py`, suba `PROMPT_VERSION`; si no, se reutilizarán borradores hechos con las instrucciones anteriores.
 
 ### 9.8 Modo simulado y modo API
 
@@ -223,7 +222,7 @@ No entra la fecha del día. Un borrador simulado nunca se sirve en modo API. Un 
 
 ### 9.9 Endpoints
 
-Todos pasan por la puerta Zero Trust (`pilot/zerotrust/politica.py`). Los que llevan una causa exigen el rol de juez y que la causa le esté asignada. `estado`, `skills` y los PDF del COGEP y del flujo admiten a cualquier usuario autenticado. `evaluacion` es solo para el administrador.
+Todos pasan por la puerta Zero Trust (`modulos/zerotrust/dominio/politica.py`). Los que llevan una causa exigen el rol de juez y que la causa le esté asignada. `estado`, `skills` y los PDF del COGEP y del flujo admiten a cualquier usuario autenticado. `evaluacion` es solo para el administrador.
 
 | Endpoint | Uso | Llama al modelo |
 |---|---|---|
@@ -258,7 +257,7 @@ Escape cierra primero la subventana y luego la hoja. Funciona en tema claro y os
 
 ### 9.11 «¿En qué va esta causa?» y el diagrama
 
-Muchas causas tienen decenas de actuaciones y apenas avanzan en el flujo: la mayoría son avisos, constancias y oficios que no cambian de etapa. Sobre el diagrama, una tarjeta lo explica en lenguaje llano. La calcula `avance.py` con el flujo BPMN y el catálogo del COGEP, sin IA y sin tokens, y llega en `GET /api/harness/causa` (`avance`). Muestra:
+Muchas causas tienen decenas de actuaciones y apenas avanzan en el flujo: la mayoría son avisos, constancias y oficios que no cambian de etapa. Sobre el diagrama, una tarjeta lo explica en lenguaje llano. La calcula `dominio/avance.py` con el flujo BPMN y el catálogo del COGEP, sin IA y sin tokens, y llega en `GET /api/harness/causa` (`avance`). Muestra:
 
 - **Estado:** sigue abierta, con sentencia o conciliación, o terminó (archivo, abandono, retiro…, con su artículo y fecha), y en qué etapa de cuántas. Un archivo revocado por apelación se explica como tal.
 - **Las 6 etapas** del procedimiento, con la fecha en que la causa entró a cada una.
@@ -275,7 +274,7 @@ Al elegir una causa, el diagrama se acerca solo a las etapas recorridas, con let
 
 Las actividades de apoyo se agrupan bajo el título «Actividades de apoyo · no cambian de etapa». Cada una lleva una definición de una línea en su ficha y, si se repitió, la marca «×k».
 
-**Actuaciones que SATJE no ubicó.** En 11 de las 29 causas, 21 de las 219 actuaciones no traen de SATJE una actividad del diagrama: 13 no traen código (OFICIO y RAZÓN ENVÍO A CITACIONES) y 8 traen el código de un recuadro de otra versión del flujo. `ubicacion.py` las ubica en el diagrama sin modelo y en este orden:
+**Actuaciones que SATJE no ubicó.** En 11 de las 29 causas, 21 de las 219 actuaciones no traen de SATJE una actividad del diagrama: 13 no traen código (OFICIO y RAZÓN ENVÍO A CITACIONES) y 8 traen el código de un recuadro de otra versión del flujo. `dominio/ubicacion.py` las ubica en el diagrama sin modelo y en este orden:
 
 1. **Tras revisar su texto:** una lista cerrada y revisada a mano. Hoy contiene una sola: el ARCHIVO DEL PROCESO de la causa 01803202400941, que cita el Art. 146 del COGEP y va a «Archivo por no completar demanda».
 2. **Por su nombre:** el recuadro que se llama igual (14 actuaciones).

@@ -10,8 +10,8 @@ class CaseDatePrecisionTests(unittest.TestCase):
                     "OIDC_INTERNAL_BASE": "http://test/realm", "OIDC_CLIENT_SECRET": "test" * 10,
                     "CASE_PSEUDONYM_KEY": "test" * 10}
         with patch.dict(os.environ, {k: v for k, v in defaults.items() if k not in os.environ}):
-            import main
-            value = main._parse_dt_str("2022-01-24 10:30")
+            from legaltechgov.modulos.cogep.aplicacion.calendario import parse_dt_str
+            value = parse_dt_str("2022-01-24 10:30")
         self.assertIsNotNone(value)
         self.assertEqual((value.year, value.month, value.day, value.hour, value.minute), (2022, 1, 24, 10, 30))
 

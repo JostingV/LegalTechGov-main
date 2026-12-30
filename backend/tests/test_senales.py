@@ -8,10 +8,11 @@ Ejecutar dentro de la imagen:
 import re
 import unittest
 
-from pilot.xai.harness.catalog import DEFAULT_FAMILY, FAMILIES, family_by_id
-from pilot.xai.harness.dates import fold
-from pilot.xai.harness.ranking import ANSWERED_RE, EXPIRED_RE, MONEY_RE, dispositive
-from pilot.xai.harness.senales import senal
+from legaltechgov.modulos.harness.dominio.catalogo import DEFAULT_FAMILY, FAMILIES, family_by_id
+from legaltechgov.modulos.harness.dominio.fechas import fold
+from legaltechgov.modulos.harness.dominio.ranking import ANSWERED_RE, EXPIRED_RE, MONEY_RE, dispositive
+from legaltechgov.modulos.harness.dominio.senales import senal
+
 
 # Una etiqueta del flujo por familia: la señal se elige por la familia de la actividad.
 ETIQUETA = {"fin": "FIN DEL PROCESO", "ejecutoria": "EJECUTORIA", "inicio_ejecucion": "INICIO DE EJECUCION",

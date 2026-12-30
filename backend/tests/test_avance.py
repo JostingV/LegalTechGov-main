@@ -17,10 +17,10 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from pilot.workflow.mapping import match_activity
-from pilot.xai.harness import avance
-from pilot.xai.harness import service as H
-from pilot.xai.harness.flow import ProcessModel
+from legaltechgov.modulos.cogep.dominio.actos import match_activity
+from legaltechgov.modulos.harness.aplicacion import servicio as H
+from legaltechgov.modulos.harness.dominio import avance
+from legaltechgov.modulos.harness.dominio.flujo import ProcessModel
 
 
 def nodo(nid, label, stage=None, x=0, y=0):

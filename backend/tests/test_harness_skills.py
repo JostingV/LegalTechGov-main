@@ -3,10 +3,9 @@
 import dataclasses
 import unittest
 
-from pilot import cogep_chat as C
-from pilot.xai.harness import hubs, planner
-from pilot.xai.harness.planner import FIN, Arco
-
+from legaltechgov.modulos.cogep.aplicacion import asistente as C
+from legaltechgov.modulos.harness.dominio import hubs, planificador as planner
+from legaltechgov.modulos.harness.dominio.planificador import FIN, Arco
 from tests.test_cogep_chat import DEPS
 
 

@@ -26,4 +26,4 @@ infrastructure/fabric/gateway/target/
 storage/security/
 
 # Versiones del asistente copiadas para comparar en eval_chat_routing.py
-backend/tests/_*.py
+backend/herramientas/_*.py

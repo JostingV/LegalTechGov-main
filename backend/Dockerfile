@@ -21,8 +21,8 @@ RUN pip install --no-cache-dir -c requirements.lock -r requirements.txt
 
 RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
 
-COPY main.py integration.py ./
-COPY pilot ./pilot
+COPY main.py ./
+COPY legaltechgov ./legaltechgov
 COPY seed ./seed
 
 USER app

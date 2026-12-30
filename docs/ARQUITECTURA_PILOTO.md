@@ -2,7 +2,8 @@
 
 Esta guía resume qué se construyó, cómo cumple cada pilar y cómo se demuestra en
 vivo. La decisión de diseño está en
-[ADR-019](adr/ADR-019-arquitectura-simple-del-piloto.md). La arquitectura anterior
+[ADR-019](adr/ADR-019-arquitectura-simple-del-piloto.md); la organización del código, en
+[ADR-020](adr/ADR-020-estructura-hexagonal-por-modulo.md) (sección 8). La arquitectura anterior
 se conserva en [docs/historico](historico/).
 
 ## 1. Vista general
@@ -58,12 +59,12 @@ necesario y queda registrada.
 
 **Cómo se cumple.**
 
-1. **Verificar siempre.** La puerta (`backend/pilot/zerotrust/puerta.py`)
+1. **Verificar siempre.** La puerta (`backend/legaltechgov/modulos/zerotrust/adaptadores/puerta.py`)
    intercepta **cada** petición a `/api`. Comprueba la firma RS256 del token de
    Keycloak, su vencimiento, el emisor y la audiencia. El token vive en el
    servidor (patrón BFF): el navegador solo tiene una cookie de sesión
    `HttpOnly`, `Secure` y `SameSite`.
-2. **Mínimo privilegio.** La política (`backend/pilot/zerotrust/politica.py`) es
+2. **Mínimo privilegio.** La política (`backend/legaltechgov/modulos/zerotrust/dominio/politica.py`) es
    una tabla legible de reglas *método + ruta → roles*. Las rutas de una causa
    exigen además que la causa esté asignada al juez. **Lo que no está en la
    tabla se deniega** (`ruta_sin_politica`).
@@ -210,4 +211,93 @@ El navegador debe confiar en la CA local, que se exporta a
 - `backend/tests/test_pilares.py`: 19 pruebas de los cuatro pilares (política,
   bitácora, huella, Merkle, alteración detectada, Fabric caído y recuperado,
   reglas de revisión, supresión de grupos pequeños y publicación verificable).
+- `backend/tests/test_arquitectura.py`: las reglas de dependencia de la sección 8,
+  comprobadas sobre las importaciones del código.
 - Resto de la suite: Harness XAI, chat COGEP, OCR y explicación de actividades.
+
+## 8. Estructura del código
+
+El backend sigue una **arquitectura hexagonal por módulo**: cada módulo funcional
+tiene dentro sus capas, y una sola raíz de composición las conecta.
+
+```
+backend/
+├── main.py                  raíz de composición: middleware, routers, puertos, arranque y portal
+└── legaltechgov/
+    ├── compartido/          núcleo común: config, rutas de datos, db (PostgreSQL), errores, huellas, http
+    └── modulos/<módulo>/
+        ├── dominio/         reglas puras, sin E/S ni bibliotecas web, de base de datos o de API
+        ├── aplicacion/      casos de uso: orquestan el dominio y los puertos
+        ├── puertos.py       lo que la aplicación necesita del exterior (cuando hay más de un adaptador)
+        ├── adaptadores/     http (entrada) · archivos, postgres, keycloak, fabric, anthropic, pdf… (salida)
+        └── composicion.py   conecta los puertos del módulo con sus adaptadores (si el módulo la necesita)
+```
+
+Un módulo pequeño puede tener una capa en un solo archivo (`dominio.py`,
+`aplicacion.py`). Las URL de la API no dependen de esta organización: cada
+`adaptadores/http.py` declara sus rutas completas y `main.py` incluye los routers.
+
+| Módulo | Qué contiene |
+|---|---|
+| `harness` | 06 · Harness XAI: opciones explicadas, ruta al FIN, redacción de la providencia, verificación y confianza |
+| `workflow` | 06 · los seis agentes deterministas, el orquestador y la revisión del juez |
+| `cogep` | 07 · base COGEP, reglas, calendario judicial, razonador de plazos y Asistente COGEP (sin tokens) |
+| `causas` | causas del SATJE: lectura de solo lectura, saneamiento, seudónimo, índice y asignaciones |
+| `flujos` | flujos BPMN de los procedimientos (`storage/workflow`) |
+| `xai` | extracción documental, OCR, índice del COGEP (BM25), explicaciones y sobre XAI |
+| `zerotrust` | identidad (Keycloak), política de roles, puerta en cada petición y bitácora de accesos |
+| `blockchain` | huella, árbol Merkle, lotes y anclaje en Hyperledger Fabric |
+| `opendata` | agregados anónimos y catálogo DCAT |
+| `ontologia`, `gemelo_digital`, `maltg` | 01–05 · metodología, arquitectura, ontología MALTG, gemelo digital y validación |
+| `bitacora`, `adaptativo`, `experto` | 08 · bitácora del proyecto · 09 · MAPE-K · 10 · validación experta |
+| `sistema` | salud del servicio y estado de los pilares |
+
+### El Harness XAI y la API de Anthropic
+
+La API de Anthropic es un **adaptador de salida** detrás del puerto `Redactor`
+(`modulos/harness/puertos.py`). La aplicación no sabe quién redacta: recibe el
+redactor por `Deps`, que arma `modulos/harness/composicion.py`.
+
+```mermaid
+flowchart LR
+    HTTP[adaptadores/http.py<br>/api/harness/*] --> APP[aplicacion/servicio.py<br>opciones · ruta · redacción]
+    APP --> DOM[dominio/<br>flujo · ranking · norma · seudónimos<br>verificación · confianza]
+    APP -- puerto Redactor --> R{redactores.py<br>según el entorno}
+    R --> API[anthropic.py<br>API de Anthropic]
+    R --> SIM[simulado.py<br>sin red ni costo]
+    COMP[composicion.py] -. arma Deps .-> APP
+```
+
+Cambiar de proveedor o de modo (simulado / API) no toca el dominio ni la
+aplicación: basta otro adaptador que cumpla `Redactor.generar(...)`.
+
+### Reglas de dependencia
+
+1. **El dominio** solo importa su propio dominio, el dominio de otros módulos y
+   `compartido/huellas.py`. Nada de FastAPI, SQLAlchemy, httpx, el SDK de
+   Anthropic ni lectura de PDF.
+2. **La aplicación del Harness** no importa sus redactores (`anthropic.py`,
+   `simulado.py`, `redactores.py`): los recibe por el puerto.
+3. **Un adaptador HTTP** no se importa desde otro módulo; solo `main.py` incluye
+   los routers.
+4. **La composición** solo la usan `main.py`, los adaptadores HTTP y otras
+   composiciones; ningún módulo importa `main.py`.
+
+`tests/test_arquitectura.py` comprueba estas cuatro reglas.
+
+**Excepción declarada.** En los módulos heredados (01–05 y 07–12), en
+`workflow`, `opendata` y `blockchain`, la aplicación todavía importa
+directamente sus adaptadores de salida: `adaptadores/archivos.py` (JSON y OWL en
+`storage/data`), el repositorio de PostgreSQL y el cliente de Fabric. En el
+Harness pasa lo mismo con la caché de generaciones y la lectura de PDF, cuyas
+carpetas llegan por `Deps`. Llevarlos detrás de puertos, como `Redactor`, es el
+paso siguiente; hoy cada uno tiene un solo adaptador y las pruebas los
+reemplazan con `unittest.mock`.
+
+### Herramientas
+
+`backend/herramientas/` reúne scripts de consulta que no son pruebas unitarias
+y necesitan los expedientes del piloto: `audit_xai_corpus.py` (auditoría del
+corpus), `vista_previa_ia.py` (lo que el Harness enviaría al modelo, sin
+enviarlo), `ocr_previo.py` (OCR de los PDF de las causas antes de abrirlas) y `eval_chat_routing.py` (acierto y latencia del enrutamiento del
+Asistente COGEP). Cada uno indica en su cabecera cómo ejecutarlo.
